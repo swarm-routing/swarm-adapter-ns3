@@ -67,8 +67,10 @@ and energy ports from ns-3 trace sources.
 
 A protocol derives from `SwarmRoutingBase`, which owns the sockets, the
 `DeferredPacketQueue` of packets waiting for a route, the previous-hop tag and
-the router observer's trace sources, and carries out each `RouteDecision` the
-protocol's core returns. `SwarmRoutingHelper` installs it in one call and
+the router observer's trace sources, and carries out the control-message
+decisions (`Unicast`, `Broadcast`, `DiscardPending`) the protocol's core
+returns; the data-packet ones (`Queue`, `Deliver`, `Drop`) stay with the
+protocol's adapter. `SwarmRoutingHelper` installs it in one call and
 `SwarmLifecycleHelper` scripts shutdown, crash and restart the same way for
 every protocol. In full: [docs/architecture.md](docs/architecture.md).
 

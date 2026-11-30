@@ -72,16 +72,26 @@ sequenceDiagram
     C-->>B: RouteDecision (send an ant, hold)
     B->>B: Execute: broadcast or unicast the control packet
     C-->>B: route learned
-    B->>Q: Requeue, Release in one batch
+    B->>Q: Release(dst), then Requeue once for packets still without a next hop
     B->>App: forwarded data
     M-->>B: LinkFailure (retry limit) -> core's link-down input
 ```
 
-`Execute` turns each `RouteDecision` the core returns into ns-3 calls;
-`SwarmRoutingBase`'s trace sources (`ControlTx`, `ControlRx`,
-`RouteChanged`, `DataDecision`, `StateSize`, `Lifecycle`) report what the
-core's `IRouterObserver` calls, and `SwarmRoutingHelper::CollectStats` reads
-them back per node.
+`Execute` carries out the decisions that need no data packet in hand: a
+control `Unicast` or `Broadcast`, `DiscardPending` and `None`. For `Queue`,
+`Deliver` and `Drop`, which are about the data packet `RouteInput` holds, it
+returns `false` and the protocol's adapter handles them there.
+
+Three observation paths, kept apart:
+
+- `SwarmRoutingBase`'s trace sources `ControlTx`, `ControlRx`,
+  `RouteChanged`, `DataDecision` and `StateSize` report what the core's
+  `IRouterObserver` calls.
+- `Lifecycle` is emitted by the base itself during shutdown, crash and start,
+  not through `IRouterObserver`.
+- `SwarmRoutingHelper::CollectStats` does not read trace sources: it calls
+  each protocol's `GetRouterStats()` and merges the counter snapshots, per
+  node and in total.
 
 ## Wire format
 

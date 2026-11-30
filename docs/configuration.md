@@ -76,7 +76,7 @@ Not ns-3 attributes; they change what is built ([README](../README.md),
 | Name | Type | Default | Unit | Range | Source | Set by |
 |---|---|---|---|---|---|---|
 | `SWARM_CORE_DIR` ([`CMakeLists.txt`](../CMakeLists.txt)) | path | unset: the release `swarm-core.lock` names | none | a swarm-core checkout's `core/` | development only against an unreleased swarm-core; nothing committed names it | `-DSWARM_CORE_DIR=<checkout>/core` |
-| `SWARM_CORE_FROM_PACKAGE` ([`CMakeLists.txt`](../CMakeLists.txt)) | `bool` | `OFF` | none | `ON`, `OFF` | the vcpkg port builds on the installed swarm-core package (swarm-routing/vcpkg-registry#76) | `-DSWARM_CORE_FROM_PACKAGE=ON` |
+| `SWARM_CORE_FROM_PACKAGE` ([`CMakeLists.txt`](../CMakeLists.txt)) | `bool` | `OFF` | none | `ON`, `OFF`; `ON` takes precedence over `SWARM_CORE_DIR`, so it must be `OFF` to build on a checkout | the vcpkg port builds on the installed swarm-core package (swarm-routing/vcpkg-registry#76) | `-DSWARM_CORE_FROM_PACKAGE=ON` |
 
 ## Changing a default
 
@@ -86,4 +86,6 @@ fidelity-sheet row of the protocol that leaves its paper. A default is an API
 item once it is in a registered `TypeId` ([api-policy.md](api-policy.md)):
 the change is noted in the release, and a downstream protocol that pins the
 old behaviour sets the attribute itself. Edit this table in the same PR; it
-is the only place a default is written.
+is the only table of defaults. The README's Configuration list repeats four
+(`MaxPackets`, `MaxAge`, `PurgeInterval`, `IslHelloSuppression`): update
+those values in the same PR when one of them changes.
