@@ -11,32 +11,94 @@
 | Community & docs | [![Colony Arena: swarm-adapter-ns3](https://img.shields.io/badge/Colony%20Arena-project%20page-orange)](https://swarm-routing.github.io/projects/swarm-adapter-ns3/) [![Open RCAPA](https://img.shields.io/github/issues/swarm-routing/swarm-adapter-ns3/rcapa?label=open%20RCAPA&color=blue)](https://github.com/swarm-routing/swarm-adapter-ns3/blob/main/docs/rcapa/README.md) [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-yellow)](https://www.conventionalcommits.org) |
 <!-- org-sync:end badges -->
 
-The shared ns-3 contrib module `swarm-core` that every swarm-routing protocol
-links against: the ns-3 adapter of swarm-core's ports. **Status:** the ns-3
-glue is in `model/` and `helper/` (`GPL-2.0-only`): `SwarmRoutingBase`, the
-`Ipv4RoutingProtocol` a protocol's adapter derives from;
-`DeferredPacketQueue`; the link monitors `WifiLinkMonitor`, `IslLinkMonitor`
-and `EnergyMetricHook`, which implement the core's ports;
-`SwarmRoutingHelper`, which installs a protocol and its monitors in one call
-and collects each node's counters (`CollectStats`); the router observer
-(`IRouterObserver`), through which a protocol reports its control packets,
-route changes, data decisions and state size as trace sources; and
-`SwarmLifecycleHelper`, which scripts node shutdown, crash and restart the
-same way for every protocol (a crash also switches the node's Wi-Fi radio
-off, so its neighbours see a lost link, #288). The simulator-agnostic C++23 primitives (visited
-path, little-endian wire helpers, pheromone table, route decision, link-state
-and link-metric seams, the testbench; namespace `swarm::core`,
-`MIT OR GPL-2.0-only`) live in
-[swarm-routing/swarm-core](https://github.com/swarm-routing/swarm-core) since
-#231: this module builds on its release. CI runs every org quality gate.
+swarm-adapter-ns3 runs the swarm-routing protocol cores in ns-3: it implements
+[swarm-core](https://github.com/swarm-routing/swarm-core)'s ports (clock,
+timers, randomness, neighbours, link state, energy) on ns-3's interfaces, and
+adds the cross-layer glue a routing protocol needs. It is the ns-3 contrib
+module `swarm-core` that every swarm-routing protocol links against, for
+protocol authors and for anyone comparing protocols on the same failures and
+counters. Its glue derives from
+[AntHocNet for NS-3](https://doi.org/10.5281/zenodo.20981979).
 
-To install the module (your own ns-3 tree, vcpkg or a container image):
-[docs/install.md](docs/install.md); its class documentation:
-[docs/api/](docs/api/mainpage.md), published at
-<https://swarm-routing.github.io/swarm-adapter-ns3/api/>.
+## Status
+
+Released: see [Releases](https://github.com/swarm-routing/swarm-adapter-ns3/releases)
+(v2.2.2 at this writing, the first release line on swarm-core's own release,
+v2.0.0 on 2026-11-24). The API is frozen at version 2
+(`kSwarmCoreApiVersion`); `IslLinkMonitor` and `MobilityLocationProvider` are
+experimental, outside that promise. The ns-3 glue works: `SwarmRoutingBase`,
+`DeferredPacketQueue`, the Wi-Fi, ISL and energy monitors, the router
+observer's trace sources, and scripted node failure. Not yet: the host
+contract of swarm-core 3.0.0 (epic swarm-routing/swarm-core#62). The plan:
+[docs/roadmap.md](docs/roadmap.md).
+
+## Quick start
+
+From a clone, in the org's ns-3 image (it downloads the swarm-core release
+`swarm-core.lock` names, so it needs network access):
+
+```bash
+docker run --rm -v "$PWD:/src/swarm-core:ro" ghcr.io/swarm-routing/ns3-dev:latest-debug \
+    ns3-build-contrib --strict-warnings --test swarm-core=/src/swarm-core
+docker run --rm -v "$PWD:/src/swarm-core:ro" ghcr.io/swarm-routing/ns3-dev:latest-debug \
+    ns3-build-contrib --run "swarm-core-seed --seed=1" swarm-core=/src/swarm-core
+```
+
+The first builds the module and runs its test suite; the second prints the
+seeded draws the determinism gate compares (the same twice for `--seed=1`,
+different for `--seed=2`). To use the module in your own tree, vcpkg or an
+image: [docs/install.md](docs/install.md); every command:
+[docs/development.md](docs/development.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+    core["swarm-core: ports, primitives"] -->|ports| adapter["swarm-adapter-ns3: model/ + helper/"]
+    adapter --> host["ns-3"]
+    proto["a protocol's adapter"] -->|derives SwarmRoutingBase| adapter
+```
+
+The simulator-free primitives and the port interfaces live in swarm-core; this
+module is the only place they meet ns-3. `SwarmClock`, `SwarmRng` and
+`SwarmTimerScheduler` carry out the clock, randomness and timer ports;
+`WifiLinkMonitor`, `IslLinkMonitor` and `EnergyMetricHook` carry out the link
+and energy ports from ns-3 trace sources.
+
+A protocol derives from `SwarmRoutingBase`, which owns the sockets, the
+`DeferredPacketQueue` of packets waiting for a route, the previous-hop tag and
+the router observer's trace sources, and carries out the control-message
+decisions (`Unicast`, `Broadcast`, `DiscardPending`) the protocol's core
+returns; the data-packet ones (`Queue`, `Deliver`, `Drop`) stay with the
+protocol's adapter. `SwarmRoutingHelper` installs it in one call and
+`SwarmLifecycleHelper` scripts shutdown, crash and restart the same way for
+every protocol. In full: [docs/architecture.md](docs/architecture.md).
+
+## Configuration
+
+- `ns3::DeferredPacketQueue::MaxPackets` (default `64` packets): packets held while a route is looked for.
+- `ns3::DeferredPacketQueue::MaxAge` (default `30 s`): how long a held packet waits.
+- `ns3::SwarmRoutingBase::PurgeInterval` (default `500 ms`): how often expired held packets are dropped.
+- `ns3::SwarmRoutingBase::IslHelloSuppression` (default `false`): learn point-to-point neighbours from link state, not hello.
+
+Every parameter, its default and where it comes from:
+[docs/configuration.md](docs/configuration.md).
+
+## Documentation
+
+| Page | What it answers |
+|---|---|
+| [docs/README.md](docs/README.md) | The map of every page. |
+| [docs/architecture.md](docs/architecture.md) | The layers and ports, each class with its file. |
+| [docs/configuration.md](docs/configuration.md) | Every parameter: default, unit, source. |
+| [docs/install.md](docs/install.md) | Installing it, per platform and simulator release. |
+| [docs/api-policy.md](docs/api-policy.md) | What the API is, what breaks it, how it is deprecated. |
+| [docs/development.md](docs/development.md) | Building, testing and releasing it. |
+| [Class documentation](https://swarm-routing.github.io/swarm-adapter-ns3/api/) | Every public class, port and function. |
+| [Project page](https://swarm-routing.github.io/projects/swarm-adapter-ns3/) | The project on the org's site. |
 
 How to work here, for people and AI agents alike: [AGENTS.md](AGENTS.md) has
-the rules and how to build and verify; the release plan is [docs/roadmap.md](docs/roadmap.md); the org conventions are in
+the rules and how to build and verify; the org conventions are in
 [CONTRIBUTING.md](https://github.com/swarm-routing/.github/blob/main/CONTRIBUTING.md).
 
 ## swarm-core's primitives: a PUBLIC dependency
