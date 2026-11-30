@@ -68,6 +68,7 @@ test = 'docker run --rm -v "$(CURDIR):/src/swarm-core:ro" $(NS3_IMAGE) ns3-build
 
 
 [docs]
+profile = "adapter"   # an adapter of swarm-core's ports, though its kind is protocol (documentation standard, #1075)
 # its id in swarm-routing.github.io site/hub/projects.json, the repository's name since the
 # site followed the rename (swarm-routing/swarm-routing.github.io#310; the old page redirects)
 arena_id = "swarm-adapter-ns3"
