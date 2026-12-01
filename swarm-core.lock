@@ -5,8 +5,8 @@
 # check verifies the lock against the release. Never edit it by hand: write it
 # with swarm-routing/.github tools/checks/release_lock.py (render, bump).
 SWARM_CORE_REPO=swarm-routing/swarm-core
-SWARM_CORE_TAG=v2.2.0
-SWARM_CORE_COMMIT=c54cbbcd97b8277db6423ddd070a214f407aeda5
-SWARM_CORE_VERSION=2.2.0
-SWARM_CORE_ASSET=swarm-core-2.2.0.tar.gz
-SWARM_CORE_SHA256=f71ca2fe95fa285e36525bca461d1f510b8b4307b39ec6b0c4a684fb77859431
+SWARM_CORE_TAG=v2.2.1
+SWARM_CORE_COMMIT=0cdb853111fbbc00b8217ed0f67c82549ad197c7
+SWARM_CORE_VERSION=2.2.1
+SWARM_CORE_ASSET=swarm-core-2.2.1.tar.gz
+SWARM_CORE_SHA256=48efafb6a335607716643386d37b5bbdc628211fd9abcd8010b31b1148ce87f9
