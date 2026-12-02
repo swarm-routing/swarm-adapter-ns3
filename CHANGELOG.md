@@ -1,3 +1,5 @@
+## v2.2.3 (2026-12-02)
+
 ## v2.2.2 (2026-11-29)
 
 Patch on swarm-core v2.2.0: `swarm-core.lock` now names swarm-core v2.2.0 (#330), which adds a deterministic pow/exp (`swarm-det-math.h`); protocols adopt it later behind default-off switches. No API change: `kSwarmCoreApiVersion` stays 2, `docs/api-surface.txt` unchanged. Also the release record refresh (#329).
