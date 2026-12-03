@@ -1,3 +1,5 @@
+## v2.2.4 (2026-12-03)
+
 ## v2.2.3 (2026-12-02)
 
 Patch on swarm-core v2.2.1: `swarm-core.lock` now names swarm-core v2.2.1 (#337), whose `core` builds clean at -O3 on gcc 13 and 14 (SWC-002, swarm-routing/swarm-core#123). No API change: `kSwarmCoreApiVersion` stays 2, `docs/api-surface.txt` unchanged. Also the release record and docs refresh (#334, #336) and the org templates (#335).
