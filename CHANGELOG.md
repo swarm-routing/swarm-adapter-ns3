@@ -1,3 +1,7 @@
+## v2.2.4 (2026-12-03)
+
+Patch on swarm-core v2.3.0: `swarm-core.lock` now names swarm-core v2.3.0 (#346), which adds the experimental `ILocationService` port for other nodes' positions (`ns3/swarm-location.h`, swarm-routing/swarm-core#128). No API change in this module: `kSwarmCoreApiVersion` stays 2, `docs/api-surface.txt` unchanged. Also the release record (#341) and the org templates (#342, #343, #344, #345).
+
 ## v2.2.3 (2026-12-02)
 
 Patch on swarm-core v2.2.1: `swarm-core.lock` now names swarm-core v2.2.1 (#337), whose `core` builds clean at -O3 on gcc 13 and 14 (SWC-002, swarm-routing/swarm-core#123). No API change: `kSwarmCoreApiVersion` stays 2, `docs/api-surface.txt` unchanged. Also the release record and docs refresh (#334, #336) and the org templates (#335).
