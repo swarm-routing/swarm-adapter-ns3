@@ -45,6 +45,16 @@ std::map<std::string, std::map<uint8_t, std::string>>& KindRegistry() {
     return registry;
 }
 
+/// Is `p`, the payload of an IPv4 packet with `header`, a UDP datagram to
+/// `port`? Only a first fragment starts with the UDP header; a later one, or
+/// one too short for it, is payload whatever its bytes say (#96).
+bool IsUdpToPort(Ptr<const Packet> p, const Ipv4Header& header, uint16_t port) {
+    UdpHeader udp;
+    return header.GetProtocol() == kUdpProtocol && header.GetFragmentOffset() == 0 &&
+           p->GetSize() >= udp.GetSerializedSize() && p->PeekHeader(udp) > 0 &&
+           udp.GetDestinationPort() == port;
+}
+
 }  // namespace
 
 // --- SwarmPrevHopTag -----------------------------------------------------------
@@ -519,13 +529,7 @@ bool SwarmRoutingBase::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
     }
     const Ipv4Address dst = header.GetDestination();
     const int32_t iif = m_ipv4->GetInterfaceForDevice(idev);
-    bool control = false;
-    if (header.GetProtocol() == kUdpProtocol) {
-        UdpHeader udp;
-        if (p->PeekHeader(udp) && udp.GetDestinationPort() == ControlPort()) {
-            control = true;
-        }
-    }
+    const bool control = IsUdpToPort(p, header, ControlPort());
     SwarmPrevHopTag tag;
     const Ipv4Address prev = p->PeekPacketTag(tag) ? tag.Get() : Ipv4Address();
 
@@ -917,14 +921,8 @@ void SwarmRoutingBase::WifiTxFailure(Ipv4Address neighbor, Mac48Address mac,
         if (Node::ChecksumEnabled()) {
             header.EnableChecksum();  // Deserialize does not restore it: a resend needs it
         }
-        // Only a first fragment starts with the UDP header.
-        if (header.GetProtocol() == kUdpProtocol && header.GetFragmentOffset() == 0 &&
-            p->GetSize() >= UdpHeader().GetSerializedSize()) {
-            UdpHeader udp;
-            if (p->PeekHeader(udp) && udp.GetDestinationPort() == ControlPort()) {
-                control = true;  // control is one hop; its loss is the protocol's own business
-            }
-        }
+        // Control is one hop; its loss is the protocol's own business.
+        control = IsUdpToPort(p, header, ControlPort());
         if (control || header.GetDestination().IsBroadcast() ||
             header.GetDestination().IsMulticast()) {
             p = nullptr;

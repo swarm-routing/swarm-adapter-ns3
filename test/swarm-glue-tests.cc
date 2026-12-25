@@ -1432,6 +1432,66 @@ private:
     }
 };
 
+/// A datagram larger than the path MTU (#96): only its first IPv4 fragment
+/// starts with a UDP header, so RouteInput must read none of the others as one.
+/// Every fragment is data and is forwarded, whatever its bytes say.
+class FragmentsTestCase : public TestCase {
+public:
+    enum class Variant : uint8_t {
+        PortInPayload,  ///< the last fragment's bytes match ControlPort()
+        ShortLast,      ///< the last fragment is shorter than a UDP header
+    };
+
+    explicit FragmentsTestCase(Variant v)
+        : TestCase(v == Variant::ShortLast
+                       ? "glue: RouteInput forwards a last fragment too short for a UDP header"
+                       : "glue: RouteInput forwards a fragment whose payload looks like control"),
+          m_variant(v) {}
+
+private:
+    void DoRun() override {
+        SwarmCoreSeed(1);
+        Line line("10Mbps");
+        Ptr<Node> n0 = line.nodes.Get(0);
+        Ptr<Node> n1 = line.nodes.Get(1);
+        Ptr<Node> n2 = line.nodes.Get(2);
+        const Ipv4Address n2a = Addr(n2, 1);
+        Toy(n0)->routes[n2a] = Addr(n1, 1);
+        Toy(n1)->routes[n2a] = n2a;
+
+        // MTU 1500: the first fragment carries 1480 bytes, the UDP header and
+        // 1472 bytes of payload; the second starts at payload byte 1472.
+        constexpr uint32_t kFirst = 1472;
+        std::vector<uint8_t> payload(m_variant == Variant::ShortLast ? kFirst + 1 : kFirst + 100);
+        if (m_variant == Variant::PortInPayload) {
+            // Where a UDP header has its destination port: 4242, ControlPort().
+            payload[kFirst + 2] = 4242 >> 8;
+            payload[kFirst + 3] = 4242 & 0xff;
+        }
+        const auto size = static_cast<uint32_t>(payload.size());
+
+        std::vector<std::string> rx;
+        Ptr<Socket> sink = Sink(n2, &rx);
+        Ptr<Socket> src = Source(n0);
+        Simulator::Schedule(Seconds(1.0), [&]() {
+            src->SendTo(Create<Packet>(payload.data(), size), 0, InetSocketAddress(n2a, kDataPort));
+        });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+
+        NS_TEST_EXPECT_MSG_EQ(Toy(n1)->dataFrom.size(), 2u, "the relay takes both as data");
+        NS_TEST_EXPECT_MSG_EQ(Toy(n2)->dataFrom.size(), 2u, "both fragments were forwarded");
+        NS_TEST_EXPECT_MSG_EQ(rx.size(), 1u, "the datagram is reassembled at the destination");
+        if (!rx.empty()) {
+            const std::string tail = " " + std::to_string(size);
+            NS_TEST_EXPECT_MSG_EQ(rx[0].substr(rx[0].size() - tail.size()), tail, "whole");
+        }
+        Simulator::Destroy();
+    }
+
+    Variant m_variant;
+};
+
 /// An adapter that overrides RouteInput holds a transit packet through the
 /// protected Defer, as given (Termite's header stays on), and the base
 /// releases it unchanged once the route is learned (#40).
@@ -3050,6 +3110,8 @@ std::vector<TestCase*> MakeGlueTestCases() {
             new CancellableTimerTestCase,
             new WireBufferTestCase,
             new RoutingBaseTestCase,
+            new FragmentsTestCase(FragmentsTestCase::Variant::PortInPayload),
+            new FragmentsTestCase(FragmentsTestCase::Variant::ShortLast),
             new DeferFromAdapterTestCase,
             new ControlTtlTestCase,
             new IslMonitorTestCase,
