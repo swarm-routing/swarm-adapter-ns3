@@ -63,7 +63,8 @@ test/               swarm-core test suite: the seed helper and the glue's cases 
                     the observer); the primitives' own tests run in swarm-routing/swarm-core
 examples/           swarm-core-seed: the determinism gate's program (seeded draws + a roulette sequence through IRng);
                     swarm-core-toy-protocol: a small complete protocol on SwarmRoutingBase (flood and learn, one
-                    crash and restart, the statistics by kind name), also run by the determinism gate (#102);
+                    crash and restart, the statistics by kind name; its wire format, without ns-3, in
+                    swarm-core-toy-message.h, tested in test/), also run by the determinism gate (#102);
                     swarm-core-queue-bench: dev-only drain cost of the deferred queue (#46), not run by CI
 tools/checks/       check-cxx-standard.py: the locked swarm-core release's C++ standard against an ns-3 tree's
                     minimum (#141); check-api-surface.py: docs/api-surface.txt, the generated record of the

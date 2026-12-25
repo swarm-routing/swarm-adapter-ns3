@@ -16,6 +16,8 @@
 //
 // CI's determinism gate runs it: the same seed prints the same bytes, another
 // seed others (the seed itself is not printed).
+#include "swarm-core-toy-message.h"
+
 #include "ns3/command-line.h"
 #include "ns3/double.h"
 #include "ns3/inet-socket-address.h"
@@ -34,48 +36,14 @@
 
 using namespace ns3;
 using swarm::core::RouteAction;
+using toy::kReply;
+using toy::kRequest;
+using toy::Message;
 
 namespace {
 
-// The control kinds and their names, for the statistics' readers.
-constexpr uint8_t kRequest = 1;
-constexpr uint8_t kReply = 2;
+// The control kinds' names, for the statistics' readers.
 constexpr std::array<swarm::core::KindName, 2> kKinds{{{kRequest, "REQUEST"}, {kReply, "REPLY"}}};
-
-/// The one control message: version, kind, origin, target, seq (org rule 3).
-struct Message {
-    static constexpr uint8_t kVersion = 1;
-    static constexpr uint32_t kSize = 14;
-    uint8_t kind = kRequest;
-    Ipv4Address origin;  ///< who asked
-    Ipv4Address target;  ///< who is looked for
-    uint32_t seq = 0;    ///< the origin's request number
-
-    Ptr<Packet> Encode() const {
-        swarm::core::FixedWireWriter<kSize> w;
-        w.version(kVersion);
-        w.u8(kind);
-        w.i32(ToNodeAddress(origin));
-        w.i32(ToNodeAddress(target));
-        w.u32(seq);
-        return Create<Packet>(w.bytes().data(), kSize);
-    }
-
-    /// False for anything that is not exactly one well-formed message.
-    static bool Decode(Ptr<const Packet> p, Message& m) {
-        std::array<uint8_t, kSize> bytes{};
-        if (p->GetSize() != kSize || p->CopyData(bytes.data(), kSize) != kSize) {
-            return false;
-        }
-        swarm::core::WireReader r(bytes);
-        r.expectVersion(kVersion);
-        m.kind = r.u8();
-        m.origin = ToIpv4Address(r.i32());
-        m.target = ToIpv4Address(r.i32());
-        m.seq = r.u32();
-        return r.atEnd() && (m.kind == kRequest || m.kind == kReply);
-    }
-};
 
 class ToyProtocol : public SwarmRoutingBase {
 public:
@@ -112,27 +80,29 @@ protected:
             return;
         }
         it->second = now;
-        const Message m{kRequest, MainAddress(), dst, ++m_seq};
-        m_seen.record(ToNodeAddress(m.origin), m.seq);  // our own copy, when it echoes
+        const Message m{kRequest, ToNodeAddress(MainAddress()), ToNodeAddress(dst), ++m_seq};
+        m_seen.record(m.origin, m.seq);  // our own copy, when it echoes
         Send(m);
     }
 
     /// A control message from one-hop neighbour `from`: untrusted bytes.
     void RecvControl(Ptr<Packet> p, Ipv4Address from, Ipv4Address) override {
+        std::array<uint8_t, Message::kSize> bytes{};
         Message m;
-        if (!Message::Decode(p, m)) {
+        if (p->GetSize() != bytes.size() || p->CopyData(bytes.data(), Message::kSize) == 0 ||
+            !Message::Decode(bytes, m)) {
             return;
         }
         Observer().onControlReceived(m.kind, Message::kSize);
         if (m.kind == kReply) {
-            Learn(m.target, from);
+            Learn(ToIpv4Address(m.target), from);
             return Send(m);  // one hop closer to who asked
         }
-        if (!m_seen.record(ToNodeAddress(m.origin), m.seq)) {
+        if (!m_seen.record(m.origin, m.seq)) {
             return;  // a copy of a request already handled
         }
-        Learn(m.origin, from);
-        if (IsMyAddress(m.target)) {
+        Learn(ToIpv4Address(m.origin), from);
+        if (IsMyAddress(ToIpv4Address(m.target))) {
             m.kind = kReply;
             return Send(m);
         }
@@ -182,12 +152,13 @@ private:
     void Send(const Message& m) {
         using Decision = swarm::core::RouteDecision<Message>;
         const bool flood = m.kind == kRequest;
-        auto it = m_routes.find(m.origin);
+        auto it = m_routes.find(ToIpv4Address(m.origin));
         if (!flood && it == m_routes.end()) {
             return;  // it arrived, or the way back is gone: the origin asks again
         }
-        Execute(flood ? Decision::broadcast(m) : Decision::unicast(ToNodeAddress(it->second), m),
-                [](const Message& msg) { return msg.Encode(); });
+        Execute(
+            flood ? Decision::broadcast(m) : Decision::unicast(ToNodeAddress(it->second), m),
+            [](const Message& msg) { return Create<Packet>(msg.Encode().data(), Message::kSize); });
         Observer().onControlSent(m.kind, flood, Message::kSize);
     }
 
