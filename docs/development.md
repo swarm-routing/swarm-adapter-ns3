@@ -75,19 +75,23 @@ docker run --rm -v "$PWD:/src/swarm-core:ro" ghcr.io/swarm-routing/ns3-dev:lates
 pulls the image, later runs take under a minute.
 
 CI also runs, without a local equivalent you need: the determinism gate
-(`swarm-core-seed --seed=1` twice must print the same bytes and `--seed=2`
-must differ), and coverage for Codecov and SonarQube Cloud (report-only).
+(`swarm-core-seed --seed=1` and `swarm-core-toy-protocol --seed=1`, each
+twice, must print the same bytes and `--seed=2` must differ), and coverage for Codecov and SonarQube Cloud (report-only).
 The primitives' unit tests, sanitizer runs and microbenchmarks run in
 swarm-routing/swarm-core.
 
 ## Run
 
-The module ships one small program, `swarm-core-seed`, the determinism
-gate's: it prints seeded random draws and a roulette sequence.
+The module ships two small programs the determinism gate runs:
+`swarm-core-toy-protocol`, a complete protocol on `SwarmRoutingBase` (six
+Wi-Fi nodes, one flow, a crash and a restart) that prints its delivery and
+control statistics, and `swarm-core-seed`, which prints seeded random draws
+and a roulette sequence.
 
 ```bash
 docker run --rm -v "$PWD:/src/swarm-core:ro" ghcr.io/swarm-routing/ns3-dev:latest-debug \
-    ns3-build-contrib --run "swarm-core-seed --seed=1" swarm-core=/src/swarm-core
+    ns3-build-contrib --run "swarm-core-toy-protocol --seed=1" \
+    --run "swarm-core-seed --seed=1" swarm-core=/src/swarm-core
 ```
 
 A protocol that uses swarm-core runs through its own repository's examples

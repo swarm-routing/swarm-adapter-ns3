@@ -50,6 +50,47 @@ different for `--seed=2`). To use the module in your own tree, vcpkg or an
 image: [docs/install.md](docs/install.md); every command:
 [docs/development.md](docs/development.md).
 
+## Use it
+
+1. **Install** a [release](https://github.com/swarm-routing/swarm-adapter-ns3/releases)
+   into an ns-3 tree (3.46 or later; the configure step downloads swarm-core,
+   so it needs network access once). Other ways: [docs/install.md](docs/install.md).
+
+   ```bash
+   tar -xzf swarm-core-<version>.tar.gz -C /path/to/ns-3/contrib
+   cd /path/to/ns-3
+   ./ns3 configure --enable-examples --enable-tests && ./ns3 build
+   ```
+
+2. **Run the example**, a small complete protocol on `SwarmRoutingBase`
+   ([examples/swarm-core-toy-protocol.cc](examples/swarm-core-toy-protocol.cc)):
+   it floods a request, learns the way back, and finds a new route after a
+   relay crashes. It prints the delivery and the control traffic by kind.
+
+   ```bash
+   ./ns3 run "swarm-core-toy-protocol --seed=1"
+   ```
+
+3. **Link it** from your protocol's module: `LIBRARIES_TO_LINK ${libswarm-core}`
+   in its `CMakeLists.txt`, `#include "ns3/swarm-core-module.h"` in its sources.
+4. **Derive from `SwarmRoutingBase`**
+   ([model/swarm-routing-base.h](model/swarm-routing-base.h)) and override, in
+   this order:
+   1. `ControlPort`: the UDP port of your control messages;
+   2. `SelectNextHop`: the next hop of a data packet, or none;
+   3. `StartDiscovery`: there was none, the packet is held: look for a route,
+      then call `ReleaseDeferred`;
+   4. `RecvControl`: a control message arrived from a neighbour;
+   5. if the protocol needs them, `OnDataReceived` and `OnDataForwarded` (learn
+      from data), `OnLinkFailure` and `OnDataUndelivered` (repair), and
+      `DoNodeShutdown`, `DoNodeCrash` and `DoNodeStart` (forget and restart).
+
+   Report to `Observer()` what the protocol sends and decides, and
+   `SwarmRoutingHelper::CollectStats` counts it.
+
+The primitives without ns-3 are
+[swarm-routing/swarm-core](https://github.com/swarm-routing/swarm-core)'s.
+
 ## How it works
 
 ```mermaid

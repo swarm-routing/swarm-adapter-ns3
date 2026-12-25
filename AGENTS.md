@@ -62,6 +62,8 @@ test/               swarm-core test suite: the seed helper and the glue's cases 
                     sources and counters, same-seed byte-identical output with and without every monitor and
                     the observer); the primitives' own tests run in swarm-routing/swarm-core
 examples/           swarm-core-seed: the determinism gate's program (seeded draws + a roulette sequence through IRng);
+                    swarm-core-toy-protocol: a small complete protocol on SwarmRoutingBase (flood and learn, one
+                    crash and restart, the statistics by kind name), also run by the determinism gate (#102);
                     swarm-core-queue-bench: dev-only drain cost of the deferred queue (#46), not run by CI
 tools/checks/       check-cxx-standard.py: the locked swarm-core release's C++ standard against an ns-3 tree's
                     minimum (#141); check-api-surface.py: docs/api-surface.txt, the generated record of the
@@ -111,8 +113,8 @@ and sanitized, with strict warnings as errors (our code only; ns-3's headers
 and swarm-core's are exempt), and report coverage (report-only). A manual run on older releases
 (`ns3-versions`) uses its `profiles` input (default debug) without strict
 warnings or coverage, since older images may predate those options. Every run
-has the determinism gate: `swarm-core-seed --seed=1` twice
-must be byte-identical and `--seed=2` must differ (org invariant 5). Format:
+has the determinism gate: `swarm-core-seed --seed=1` (and
+`swarm-core-toy-protocol`) twice must be byte-identical and `--seed=2` must differ (org invariant 5). Format:
 `git ls-files '*.h' '*.cc' | xargs clang-format-18 --dry-run -Werror` with the org
 `.clang-format`. The suite
 needs ns-3.42+ (scoped `TestCase::Duration`). **swarm-core targets the C++
@@ -489,7 +491,7 @@ chat, not the record.
 | Test a protocol core's trends without ns-3 (repair vs flood, bounded storms, evaporation) | swarm-routing/swarm-core `core/testbench/swarm-testbench.h` (#15); a module that links `${libswarm-core}` includes it as `"testbench/swarm-testbench.h"` |
 | Report a protocol's internals (control by kind, route changes, data decisions, state footprint) | its core calls `swarm::core::IRouterObserver` (swarm-core's `core/swarm-observer.h`), the adapter passes `&Observer()` and registers its `KindName` table; read with the trace sources or `SwarmRoutingHelper::CollectStats` (#42; consumer: swarm-routing/ns3-tools#91) |
 | Script node failures (shutdown, crash, restart) the same way for every arm | `SwarmLifecycleHelper` (`helper/swarm-lifecycle-helper.h`: times or a `<time s> <node> <op>` file); a protocol clears and restarts its state in `DoNodeShutdown`/`DoNodeCrash`/`DoNodeStart` on `SwarmRoutingBase`, and its core uses each primitive's `clear()` (the reset contract) (#43) |
-| Write a protocol's ns-3 adapter | derive from `SwarmRoutingBase` (`model/swarm-routing-base.h`: the hooks, services and ports), install with `SwarmRoutingHelper`; the toy protocol in `test/swarm-glue-tests.cc` is a minimal example |
+| Write a protocol's ns-3 adapter | derive from `SwarmRoutingBase` (`model/swarm-routing-base.h`: the hooks, services and ports), install with `SwarmRoutingHelper`; `examples/swarm-core-toy-protocol.cc` is a small complete one to start from (README "Use it"; the toy in `test/swarm-glue-tests.cc` is the tests' own) |
 | Move to a newer swarm-core release | `swarm-core.lock` only, written from the release by `swarm-routing/.github` `tools/checks/release_lock.py` (`bump --write`), never typed; then `make test` and `make api-surface` (the record changes only if a module header changes); a breaking swarm-core release is a breaking change here too |
 | Source of the glue | AntHocNet `ns3/baselines/adaptive/model/adaptive-routing-base.*`, `ns3/anthocnet/model/anthocnet-{adapters,rqueue,routing-protocol}.*` (GPL-2.0-only → `model/` here) |
 | Wire-format discipline | AntHocNet `docs/wire-format.md`, ADR-0006 |
