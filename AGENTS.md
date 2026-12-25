@@ -66,7 +66,8 @@ examples/           swarm-core-seed: the determinism gate's program (seeded draw
 tools/checks/       check-cxx-standard.py: the locked swarm-core release's C++ standard against an ns-3 tree's
                     minimum (#141); check-api-surface.py: docs/api-surface.txt, the generated record of the
                     module's public API (ns-3 items; swarm-core records its own), and the guard that a PR removing
-                    or changing an item in it is marked breaking (#83) — MIT OR GPL-2.0-only
+                    or changing an item in it is marked breaking (#83); adopters.py: the table of docs/adopters.md, which
+                    protocol uses which piece, generated from the protocols' main (#161) — MIT OR GPL-2.0-only
 tools/release/      dist.sh: the release asset (swarm-core-<ver>.tar.gz, the module with swarm-core.lock), checked in a
                     clean ns3-dev tree; `make dist` — MIT OR GPL-2.0-only
 .cz.toml, VERSION   Commitizen config and the version it bumps; releases run through release.yml
@@ -76,7 +77,8 @@ tools/release/      dist.sh: the release asset (swarm-core-<ver>.tar.gz, the mod
                     reusable-release.yml, then the swarm-adapter-ns3 image), api-surface.yml (check `api-surface`: the
                     API record is current and nothing in it removed without a breaking mark; a required check since
                     the v1.0.0 freeze, #83), swarm-core-pin.yml (check `swarm-core / pin`: the lock verified against
-                    the release, and a newer swarm-core release reported; swarm-routing/.github#840)
+                    the release, and a newer swarm-core release reported; swarm-routing/.github#840), adopters.yml (weekly: one
+                    `[adopters] N change(s)` issue while docs/adopters.md differs from the protocols; #161)
 ```
 
 ## Build & verify

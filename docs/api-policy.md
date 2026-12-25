@@ -95,7 +95,7 @@ freeze made it strict and a required check.
 
 A few pieces ship in the module but are **outside the 1.0 SemVer promise**:
 no protocol uses them yet, so their shape is not proven by two users (golden
-rule 11), and whether a second protocol adopts them is decided in a release
+rule 11; the generated table of [adopters.md](adopters.md) counts them), and whether a second protocol adopts them is decided in a release
 after 1.0.0 (maintainer decision 2026-11-15, #160). They were marked before
 v1.0.0, while nothing was frozen yet (0.x), and nothing was removed, so the
 marking broke no consumer; from v1.0.0 on, marking a frozen item experimental
