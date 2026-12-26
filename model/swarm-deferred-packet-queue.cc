@@ -124,20 +124,22 @@ void DeferredPacketQueue::Drop(const DeferredPacket& e, DeferredDropReason reaso
 }
 
 void DeferredPacketQueue::Enqueue(DeferredPacket entry) {
+    const uint64_t life = m_flushes;
     Purge();
-    Admit(std::move(entry));
+    Admit(std::move(entry), life);
 }
 
 void DeferredPacketQueue::Requeue(std::vector<DeferredPacket> entries) {
     // One purge for the batch: time does not move inside a call, so the
     // per-entry Purge that Enqueue would run finds nothing more to drop.
+    const uint64_t life = m_flushes;
     Purge();
     for (DeferredPacket& e : entries) {
-        Admit(std::move(e));
+        Admit(std::move(e), life);
     }
 }
 
-void DeferredPacketQueue::Admit(DeferredPacket entry) {
+void DeferredPacketQueue::Admit(DeferredPacket entry, uint64_t life) {
     if (entry.enqueued.IsZero()) {
         entry.enqueued = Simulator::Now();
     }
@@ -147,12 +149,18 @@ void DeferredPacketQueue::Admit(DeferredPacket entry) {
         Drop(entry, DeferredDropReason::Expired);  // came back after its time ran out
         return;
     }
-    while (m_queue.size() >= m_maxPackets) {
+    while (m_flushes == life && m_queue.size() >= m_maxPackets) {
         // Move out before the pop: the error callback runs after it, and may
         // re-enter the queue.
         const DeferredPacket oldest = std::move(m_queue.front());
         m_queue.pop_front();
         Drop(oldest, DeferredDropReason::Overflow);
+    }
+    if (m_flushes != life) {
+        // The drop of another packet took the node down: this one, not in the
+        // queue yet, is lost with what was (#381).
+        Drop(entry, DeferredDropReason::NodeDown);
+        return;
     }
     m_oldest = std::min(m_oldest, entry.enqueued);
     m_queue.push_back(std::move(entry));
@@ -217,6 +225,7 @@ void DeferredPacketQueue::Purge() {
 }
 
 void DeferredPacketQueue::Flush() {
+    ++m_flushes;
     // Out of the queue first: an error callback may re-enter it.
     std::deque<DeferredPacket> all;
     all.swap(m_queue);
@@ -224,6 +233,20 @@ void DeferredPacketQueue::Flush() {
     for (const auto& e : all) {
         Drop(e, DeferredDropReason::NodeDown);
     }
+}
+
+void DeferredPacketQueue::LoseNodeDown(const std::vector<DeferredPacket>& entries) {
+    for (const auto& e : entries) {
+        ++m_stats.enqueued;
+        Drop(e, DeferredDropReason::NodeDown);
+    }
+}
+
+void DeferredPacketQueue::LoseNodeDown(Ptr<const Packet> p, const Ipv4Header& header) {
+    DeferredPacket e;
+    e.packet = p;
+    e.header = header;
+    LoseNodeDown({e});
 }
 
 bool DeferredPacketQueue::Has(Ipv4Address dst) const {
