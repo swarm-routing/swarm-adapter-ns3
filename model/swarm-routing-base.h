@@ -139,6 +139,8 @@ public:
     void Crash();
     /// Brings a down node back: routing is accepted again, the purge timer
     /// restarts, then DoNodeStart re-initialises the protocol. A no-op when up.
+    /// Called while the node is still being taken down (from the error callback
+    /// of a held packet, or DoNodeCrash), it takes effect once that is done.
     void Start();
     SwarmNodeState GetNodeState() const { return m_state; }
     bool IsDown() const { return m_state == SwarmNodeState::Down; }
@@ -338,7 +340,8 @@ protected:
     /// "Control packets go one hop" above): it is not relayed beyond the
     /// next hop it resolves to.
     void UnicastControl(Ptr<Packet> p, Ipv4Address neighbor);
-    /// Forwards a data packet to `next` (stamps SwarmPrevHopTag).
+    /// Forwards a data packet to `next` (stamps SwarmPrevHopTag). Nothing is
+    /// sent while the node is down.
     void ForwardData(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address next,
                      const UnicastForwardCallback& ucb);
     /// Sends data packet `p` (from OnDataUndelivered) to neighbour `next`,
@@ -348,7 +351,8 @@ protected:
     bool ResendData(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address next);
     /// Sends every held packet to `dst` that now has a next hop (accounted
     /// with DeferredPacketQueue::NoteForwarded); the rest go back to the
-    /// queue, keeping their first enqueue time and hold class.
+    /// queue, keeping their first enqueue time and hold class. When a hook
+    /// takes the node down meanwhile, those not yet sent are lost (NodeDown).
     void ReleaseDeferred(Ipv4Address dst);
     /// Drops every held packet to `dst` (a core's DiscardPending).
     void DiscardDeferred(Ipv4Address dst);
@@ -542,6 +546,13 @@ private:
     /// from RouteInput so ResendData can send outside it.
     UnicastForwardCallback m_ucb;
     SwarmNodeState m_state = SwarmNodeState::Up;
+    /// How often the node went down. Work that calls out (a hook, an error
+    /// callback, a send) compares it afterwards: moved, and the work belongs
+    /// to a life that has ended, whether or not the node is up again (#381).
+    uint64_t m_life = 0;
+    bool m_shuttingDown = false;        ///< in DoNodeShutdown
+    bool m_tearingDown = false;         ///< in Crash or GoDown, up to the Lifecycle trace
+    bool m_startAfterTeardown = false;  ///< Start was called meanwhile
     /// IslHelloSuppression (#4), and the time-0 announcement it schedules.
     bool m_islHelloSuppression = false;
     EventId m_announceEvent;

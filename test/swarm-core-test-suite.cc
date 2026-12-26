@@ -51,6 +51,9 @@ public:
         for (TestCase* t : swarmtest::MakeGlueTestCases()) {
             AddTestCase(t, TestCase::Duration::QUICK);
         }
+        for (TestCase* t : swarmtest::MakeLifecycleReentryTestCases()) {
+            AddTestCase(t, TestCase::Duration::QUICK);
+        }
     }
 };
 

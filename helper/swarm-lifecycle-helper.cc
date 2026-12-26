@@ -142,10 +142,18 @@ void SwarmLifecycleHelper::Apply(Ptr<Node> node, SwarmLifecycleOp op) {
     NS_LOG_FUNCTION(node->GetId() << static_cast<int>(op));
     Ptr<SwarmRoutingBase> protocol = SwarmProtocolOf(node);
     const uint64_t generation = NextGeneration(node);
+    // A callback of the protocol's teardown may have restarted the node: the
+    // interfaces and radios are then the new life's (#381).
+    const auto restarted = [&]() {
+        return !IsCurrent(node, generation) || (protocol && !protocol->IsDown());
+    };
     switch (op) {
     case SwarmLifecycleOp::Shutdown:
         if (protocol) {
             protocol->Shutdown();  // the leaving control goes out before the interfaces go
+        }
+        if (restarted()) {
+            break;
         }
         SetInterfaces(node, false);
         // The leaving control is queued in the MAC: the radio stays on to send it.
@@ -154,6 +162,9 @@ void SwarmLifecycleHelper::Apply(Ptr<Node> node, SwarmLifecycleOp op) {
     case SwarmLifecycleOp::Crash:
         if (protocol) {
             protocol->Crash();
+        }
+        if (restarted()) {
+            break;
         }
         SetInterfaces(node, false);
         SetRadios(node, false, true, generation);

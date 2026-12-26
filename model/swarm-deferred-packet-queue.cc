@@ -226,6 +226,13 @@ void DeferredPacketQueue::Flush() {
     }
 }
 
+void DeferredPacketQueue::LoseReleased(const std::vector<DeferredPacket>& entries) {
+    for (const auto& e : entries) {
+        ++m_stats.enqueued;
+        Drop(e, DeferredDropReason::NodeDown);
+    }
+}
+
 bool DeferredPacketQueue::Has(Ipv4Address dst) const {
     return std::any_of(m_queue.begin(), m_queue.end(), [&](const DeferredPacket& e) {
         return e.header.GetDestination() == dst && !Expired(e);
