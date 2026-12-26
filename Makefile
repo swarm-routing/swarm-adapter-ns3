@@ -13,7 +13,7 @@ DOCKERFILE ?= Dockerfile
 BUILD_ARGS ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint format check clean shell ci headers org-sync-check org-tools dist api-surface
+.PHONY: help build test lint format check clean shell ci headers org-sync-check org-tools dist api-surface adopters
 
 help: ## list the targets
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z0-9_-]+:.*## /{printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -59,6 +59,11 @@ dist: ## the release asset in dist/: the swarm-core module tarball, checked
 # (apt-get install clang-18; the script's CLANG_VERSION) and docker.
 api-surface: ## regenerate docs/api-surface.txt from the headers and the TypeIds
 	python3 -I tools/checks/check-api-surface.py generate --ns3-image $(NS3_IMAGE)
+
+# Which protocol uses which piece (docs/adopters.md, #161), read from the
+# protocols' main branches; the weekly adopters.yml reports when it is stale.
+adopters: ## regenerate the table of docs/adopters.md from the protocols
+	python3 -I tools/checks/adopters.py generate
 
 # org-sync:begin org-tools
 # The org tooling (check-headers, org-sync): a shallow clone, refreshed to ORG_REF,
