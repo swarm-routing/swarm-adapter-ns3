@@ -45,7 +45,7 @@ jobs:
         timeout-minutes: 2  # its download and start take seconds (swarm-routing/.github#164)
         with:
           egress-policy: audit
-      - uses: swarm-routing/.github/.github/actions/changes@644124bbcccb9dace75ca1d1188a1a603ce00495 # main@2026-12-26
+      - uses: swarm-routing/.github/.github/actions/changes@82837f289c22324a05ad818dc51d396b59f4de7d # main@2026-12-26
         id: changes
         timeout-minutes: 2
         with:
@@ -55,7 +55,7 @@ jobs:
     # ruff (org ruff.toml) + the tools/ scripts' self-tests under coverage,
     # report-only; keeps the `python-coverage` artifact the `ci` scan imports,
     # so SonarQube Cloud measures the tools/checks/ scripts by their self-tests (swarm-routing/.github#425).
-    uses: swarm-routing/.github/.github/workflows/reusable-python-ci.yml@644124bbcccb9dace75ca1d1188a1a603ce00495 # main@2026-12-26
+    uses: swarm-routing/.github/.github/workflows/reusable-python-ci.yml@82837f289c22324a05ad818dc51d396b59f4de7d # main@2026-12-26
     with:
       paths: tools
       tests: tools/checks/tests/test_*.py
@@ -66,7 +66,7 @@ jobs:
     # there must not stop the ns-3 build (the scan then warns: C++ coverage only).
     needs: python-quality
     if: ${{ !cancelled() }}
-    uses: swarm-routing/.github/.github/workflows/reusable-ns3-ci.yml@644124bbcccb9dace75ca1d1188a1a603ce00495 # main@2026-12-26
+    uses: swarm-routing/.github/.github/workflows/reusable-ns3-ci.yml@82837f289c22324a05ad818dc51d396b59f4de7d # main@2026-12-26
     with:
       modules: swarm-core=.
       ns3-versions: ${{ inputs.ns3-versions || '["latest"]' }}
@@ -197,4 +197,4 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: swarm-routing/.github/.github/workflows/reusable-codecov.yml@644124bbcccb9dace75ca1d1188a1a603ce00495 # main@2026-12-26
+    uses: swarm-routing/.github/.github/workflows/reusable-codecov.yml@82837f289c22324a05ad818dc51d396b59f4de7d # main@2026-12-26

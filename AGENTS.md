@@ -70,6 +70,8 @@ tools/checks/       check-cxx-standard.py: the locked swarm-core release's C++ s
                     protocol uses which piece, generated from the protocols' main (#161) — MIT OR GPL-2.0-only
 tools/release/      dist.sh: the release asset (swarm-core-<ver>.tar.gz, the module with swarm-core.lock), checked in a
                     clean ns3-dev tree; `make dist` — MIT OR GPL-2.0-only
+.devcontainer/      devcontainer.json (ns3-dev:latest-debug, pinned by digest) and post-create.sh, which builds and tests
+                    what the workflow calling reusable-ns3-ci.yml names, so a protocol copies it unchanged (#184)
 .cz.toml, VERSION   Commitizen config and the version it bumps; releases run through release.yml
 .github/workflows/  ci.yml (reusable-ns3-ci: strict warnings, coverage, determinism, format, headers; `cxx-standard`:
                     tools/checks/check-cxx-standard.py on the locked swarm-core release's core/, #141), core.yml (check
@@ -123,7 +125,7 @@ standard of the ns-3 release it supports**, ns-3's own
 C++17 for 3.40, C++20 for 3.41–3.45, C++23 from 3.46), so C++23 today: its
 `cxx_std_23` on `swarm::core` reaches every module that links
 `${libswarm-core}`. The `cxx-standard` job of `ci.yml` fails when the locked
-release's `core/` is below the `ns3-dev` image's minimum
+swarm-core release's `core/` is below the `ns3-dev` image's minimum
 (`python3 -I tools/checks/check-cxx-standard.py --self-test`; in the image:
 `python3 -I tools/checks/check-cxx-standard.py --ns3 /opt/ns-3 <swarm-core>/core/CMakeLists.txt`).
 Licence headers: `make headers` (the Go gate CI runs, through `swarm-routing/.github` `tools/checks/check-headers.sh`: docker, or go).

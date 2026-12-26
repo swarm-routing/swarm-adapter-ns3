@@ -102,10 +102,20 @@ this checkout at `/src`; ns-3 is at `/opt/ns-3` and `ns3-build-contrib
 (`latest-sanitized`, or a pinned `3.48-debug`). The images are documented
 in swarm-routing/sim-containers ("Which image").
 
-There is no `.devcontainer/` yet; a release also publishes this module
-prebuilt as the image `ghcr.io/swarm-routing/swarm-adapter-ns3:<tag>` (releases
-up to v1.0.0: `ns3-swarm-core:<tag>`, deprecated and deleted once the
-swarm-core migration completes, #255).
+**Dev container** ([`.devcontainer/`](../.devcontainer/)): open the repository
+in GitHub Codespaces or in VS Code ("Dev Containers: Reopen in Container"), or
+run `devcontainer up --workspace-folder .`. It starts from
+`ghcr.io/swarm-routing/ns3-dev:latest-debug`, pinned by digest (how to bump it
+is beside the pin in `devcontainer.json`), and `post-create.sh` builds this
+checkout's module on the image's ns-3 tree and runs its suite. The tree links
+to your checkout, so after an edit `./ns3 build && ./test.py -n -s swarm-core`
+in `/opt/ns-3` compiles only what changed. `clang-format` and Docker are not in
+the image: run `make lint` and `make headers` on the host.
+
+A release also publishes this module prebuilt as the image
+`ghcr.io/swarm-routing/swarm-adapter-ns3:<tag>` (releases up to v1.0.0:
+`ns3-swarm-core:<tag>`, deprecated and deleted once the swarm-core migration
+completes, #255).
 
 ## Lint and format
 
