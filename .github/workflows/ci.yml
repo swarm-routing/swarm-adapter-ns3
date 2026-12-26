@@ -118,22 +118,23 @@ jobs:
         if: needs.changes.outputs.docs-only != 'true'
         with:
           persist-credentials: false
-      - name: Self-test
-        if: needs.changes.outputs.docs-only != 'true'
-        run: python3 -I tools/checks/check-cxx-standard.py --self-test
-      - name: The locked swarm-core release's core/ against the image's ns-3
+      - name: Unpack the locked swarm-core release
         if: needs.changes.outputs.docs-only != 'true'
         timeout-minutes: 3
         shell: bash  # a container step defaults to sh, which has no pipefail
         run: |
           set -euo pipefail
           v() { sed -nE "s/^SWARM_CORE_$1=(.*)$/\1/p" swarm-core.lock; }
-          mkdir -p "$RUNNER_TEMP/swarm-core"
+          mkdir swarm-core-release
           curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "$RUNNER_TEMP/$(v ASSET)" \
             "https://github.com/$(v REPO)/releases/download/$(v TAG)/$(v ASSET)"
           echo "$(v SHA256)  $RUNNER_TEMP/$(v ASSET)" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/$(v ASSET)" -C "$RUNNER_TEMP/swarm-core"
-          python3 -I tools/checks/check-cxx-standard.py --ns3 /opt/ns-3 "$RUNNER_TEMP"/swarm-core/*/core/CMakeLists.txt
+          tar -xzf "$RUNNER_TEMP/$(v ASSET)" -C swarm-core-release --strip-components=1
+      - uses: swarm-routing/.github/.github/actions/cxx-standard@5d1b07e25991757b3ec21a469fc6ee823c35f7c1 # main@PENDING
+        if: needs.changes.outputs.docs-only != 'true'
+        timeout-minutes: 2
+        with:
+          cmakelists: swarm-core-release/core/CMakeLists.txt
 
   # Golden rule 12: the protocols build against this module. Each consumer's
   # `main` is built on this change and its test.py suite run, so a change that

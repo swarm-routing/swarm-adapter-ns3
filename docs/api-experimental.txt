@@ -1,0 +1,8 @@
+# The items of this module's API outside the 1.0 SemVer promise
+# (docs/api-policy.md "Experimental"): docs/api-surface.txt records them with an
+# `experimental ` prefix. Read by swarm-routing/.github
+# tools/checks/check-api-surface.py: one regular expression per line, matched
+# against a whole qualified name or the class or namespace it is in.
+ns3::IslLinkMonitor
+ns3::MobilityLocationProvider
+ns3::SwarmRoutingBase::(IslHelloSuppression|BeaconSuppressed|IsLinkStateNeighbor|OnLinkUp|Location)

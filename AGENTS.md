@@ -63,18 +63,18 @@ test/               swarm-core test suite: the seed helper and the glue's cases 
                     the observer); the primitives' own tests run in swarm-routing/swarm-core
 examples/           swarm-core-seed: the determinism gate's program (seeded draws + a roulette sequence through IRng);
                     swarm-core-queue-bench: dev-only drain cost of the deferred queue (#46), not run by CI
-tools/checks/       check-cxx-standard.py: the locked swarm-core release's C++ standard against an ns-3 tree's
-                    minimum (#141); check-api-surface.py: docs/api-surface.txt, the generated record of the
-                    module's public API (ns-3 items; swarm-core records its own), and the guard that a PR removing
-                    or changing an item in it is marked breaking (#83); adopters.py: the table of docs/adopters.md, which
-                    protocol uses which piece, generated from the protocols' main (#161) — MIT OR GPL-2.0-only
+docs/               api-surface.txt: the generated record of the module's public API (ns-3 items; swarm-core records
+                    its own; #83); api-experimental.txt: the items outside the SemVer promise. The scripts that check
+                    the record and the C++ standard are swarm-routing/.github's, shared with swarm-core (#272)
+tools/checks/       adopters.py: the table of docs/adopters.md, which protocol uses which piece, generated from the
+                    protocols' main (#161) — MIT OR GPL-2.0-only
 tools/release/      dist.sh: the release asset (swarm-core-<ver>.tar.gz, the module with swarm-core.lock), checked in a
                     clean ns3-dev tree; `make dist` — MIT OR GPL-2.0-only
 .devcontainer/      devcontainer.json (ns3-dev:latest-debug, pinned by digest) and post-create.sh, which builds and tests
                     what the workflow calling reusable-ns3-ci.yml names, so a protocol copies it unchanged (#184)
 .cz.toml, VERSION   Commitizen config and the version it bumps; releases run through release.yml
 .github/workflows/  ci.yml (reusable-ns3-ci: strict warnings, coverage, determinism, format, headers; `cxx-standard`:
-                    tools/checks/check-cxx-standard.py on the locked swarm-core release's core/, #141), core.yml (check
+                    the org's cxx-standard action on the locked swarm-core release's core/, #141), core.yml (check
                     `core`: swarm-core.lock verified against the release, #231), pr-title.yml, release.yml (the org
                     reusable-release.yml, then the swarm-adapter-ns3 image), api-surface.yml (check `api-surface`: the
                     API record is current and nothing in it removed without a breaking mark; a required check since
@@ -126,8 +126,8 @@ C++17 for 3.40, C++20 for 3.41–3.45, C++23 from 3.46), so C++23 today: its
 `cxx_std_23` on `swarm::core` reaches every module that links
 `${libswarm-core}`. The `cxx-standard` job of `ci.yml` fails when the locked
 swarm-core release's `core/` is below the `ns3-dev` image's minimum
-(`python3 -I tools/checks/check-cxx-standard.py --self-test`; in the image:
-`python3 -I tools/checks/check-cxx-standard.py --ns3 /opt/ns-3 <swarm-core>/core/CMakeLists.txt`).
+(swarm-routing/.github's `tools/checks/check-cxx-standard.py --ns3 <ns-3 tree> <swarm-core>/core/CMakeLists.txt`,
+which swarm-core runs too, #272).
 Licence headers: `make headers` (the Go gate CI runs, through `swarm-routing/.github` `tools/checks/check-headers.sh`: docker, or go).
 
 The public API (`docs/api-policy.md` "What the API is") is recorded in
@@ -138,11 +138,13 @@ one that removes or changes a line must be a breaking change (`!` in its
 title or a `BREAKING CHANGE:` footer). The `api-surface` workflow checks both,
 strict and a required check since the v1.0.0 freeze (#83). Needs `clang++-18` (the script's
 `CLANG_VERSION`; `apt-get install clang-18`), docker and the locked swarm-core
-release (downloaded, or `--swarm-core-dir`); the self-test runs under any clang:
+release (downloaded, or `--swarm-core-dir`). The script is swarm-routing/.github's
+`tools/checks/check-api-surface.py`, one copy for this repository and swarm-core
+(#272), pinned like the other org tools; the experimental items are this
+repository's `docs/api-experimental.txt`:
 
 ```bash
-make api-surface   # = python3 -I tools/checks/check-api-surface.py generate --ns3-image $(NS3_IMAGE)
-python3 -I tools/checks/check-api-surface.py --self-test
+make api-surface   # = the script's `generate --ns3-image $(NS3_IMAGE)`
 ```
 
 Releases (epic #6; `swarm-routing/.github` CONTRIBUTING "Cutting a release"):

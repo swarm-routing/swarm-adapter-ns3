@@ -77,7 +77,8 @@ and every trace source with its callback signature; the experimental pieces
 (below) carry an `experimental ` prefix. Until #231 it also listed every
 name in `swarm::core` and `swarm::core::testbench` (`core` lines); those are
 swarm-routing/swarm-core's record now. It is generated
-(`tools/checks/check-api-surface.py generate`, `make api-surface`) from clang's
+(`make api-surface`, swarm-routing/.github's
+`tools/checks/check-api-surface.py generate`) from clang's
 AST of the headers, on the swarm-core release the lock names, and from the
 `GetTypeId` registrations, never edited by hand. Behaviour, the CMake package and default output are API too but are not
 in the record: the tests and the consumer checks cover them.
@@ -122,7 +123,7 @@ behaviour.
 
 In [`api-surface.txt`](api-surface.txt) these items are recorded with an
 `experimental ` prefix and the `api-surface` check does not guard them (the
-list is `EXPERIMENTAL` in `tools/checks/check-api-surface.py`). Moving one
+list is [`api-experimental.txt`](api-experimental.txt)). Moving one
 into the frozen API, once a release decides its second user, is a minor;
 moving a frozen item out of it is a breaking change, and the check reports it
 so.
@@ -142,7 +143,8 @@ When ns-3 raises its minimum, swarm-core follows in a **minor** release: the
 standard is not part of the source API above (no name or signature changes),
 but a consumer may need a newer compiler, so the PR opens an issue in each
 consumer listed above before it merges and the release notes say so. The
-`cxx-standard` job of `ci.yml` (`tools/checks/check-cxx-standard.py`) fails
+`cxx-standard` job of `ci.yml` (swarm-routing/.github's
+`tools/checks/check-cxx-standard.py`) fails
 when the locked swarm-core release's `core/` is below the minimum of the
 `ns3-dev` image CI builds in, so the move is never missed.
 
