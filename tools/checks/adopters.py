@@ -465,7 +465,9 @@ def parse(table):
     out = {}
     for row in rows[2:]:
         for protocol, cell in zip(rows[0][2:-1], row[2:-1], strict=False):
-            m = re.fullmatch(r"\[(.+?)\]\(https://github\.com/[^/]+/[^/]+/blob/main/(.+)\)", cell)
+            m = re.fullmatch(
+                r"\[([^]]+)\]\(https://github\.com/[^/]+/[^/]+/blob/main/([^)]+)\)", cell
+            )
             out[row[0], protocol] = Cell(m[1], m[2]) if m else Cell(cell)
     return out
 
