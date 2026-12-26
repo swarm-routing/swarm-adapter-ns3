@@ -1513,9 +1513,15 @@ private:
             Toy(n1)->routes[n2a] = n2a;  // as an adapter that forwards from stale state
         });
         At(1.5, [&]() { SendUdp(src, n2a, 100); });
+        uint32_t drops = 0;
+        std::function<void()> count = [&]() { ++drops; };
+        OnDrop(Toy(n1), &count);
         Simulator::Stop(Seconds(3));
         Simulator::Run();
         NS_TEST_EXPECT_MSG_EQ(rx.size(), 0u, "a down node forwards nothing");
+        NS_TEST_EXPECT_MSG_EQ(drops, 1u, "the packet is reported lost, once");
+        NS_TEST_EXPECT_MSG_EQ(Toy(n1)->GetDeferredQueue()->Stats().nodeDown, 1u, "as NodeDown");
+        ExpectBalanced(Toy(n1));
     }
 
     /// ReleaseDeferred, the node taken down while it sends the first of three
@@ -1575,7 +1581,10 @@ private:
         Simulator::Run();
         NS_TEST_EXPECT_MSG_EQ(t1->lifecycleLog.size(), 2u, "the hook ran");
         NS_TEST_EXPECT_MSG_EQ(rx.size(), 1u, "only the packet after the restart arrives");
-        NS_TEST_EXPECT_MSG_EQ(t1->GetDeferredQueue()->Stats().enqueued, 0u, "nothing held");
+        NS_TEST_EXPECT_MSG_EQ(t1->GetDeferredQueue()->Stats().nodeDown, 1u,
+                              "the packet before it is reported lost, once");
+        NS_TEST_EXPECT_MSG_EQ(t1->GetDeferredQueue()->Size(), 0u, "nothing held");
+        ExpectBalanced(t1);
     }
     void RelayReceived(Line& line) { RelayInterrupted(line, "received"); }
     void RelaySelect(Line& line) { RelayInterrupted(line, "select"); }

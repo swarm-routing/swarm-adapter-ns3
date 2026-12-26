@@ -159,11 +159,12 @@ protected:
     void DoDispose() override;
 
 private:
-    /// ReleaseDeferred's packets in hand when the node goes down (#381).
+    /// The packets the base has in hand when the node goes down (#381).
     friend class SwarmRoutingBase;
-    /// Drops packets Release returned as Flush drops held ones (NodeDown),
-    /// counted as if they had come back first.
-    void LoseReleased(const std::vector<DeferredPacket>& entries);
+    /// Drops packets the queue does not hold as Flush drops held ones
+    /// (NodeDown), counted as if they had been enqueued first.
+    void LoseNodeDown(const std::vector<DeferredPacket>& entries);
+    void LoseNodeDown(Ptr<const Packet> p, const Ipv4Header& header);
     void Drop(const DeferredPacket& e, DeferredDropReason reason);
     /// Enqueue without the purge.
     void Admit(DeferredPacket entry);

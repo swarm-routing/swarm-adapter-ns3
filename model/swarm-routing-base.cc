@@ -541,9 +541,7 @@ bool SwarmRoutingBase::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         m_ucb = ucb;
     }
     // A hook may take the node down: this packet is then lost with it, even if
-    // the node is up again by now (#381). False on a down node, as above; true
-    // on a restarted one, which must not answer for it (false makes ns-3 send
-    // an ICMP error).
+    // the node is up again by now (#381).
     const uint64_t life = m_life;
     const Ipv4Address dst = header.GetDestination();
     const int32_t iif = m_ipv4->GetInterfaceForDevice(idev);
@@ -556,7 +554,7 @@ bool SwarmRoutingBase::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
             return true;
         }
         if (m_life != life) {
-            return !IsDown();
+            return LostInHook(p, header);
         }
         if (!lcb.IsNull()) {
             lcb(p, header, iif);
@@ -583,16 +581,16 @@ bool SwarmRoutingBase::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         return true;
     }
     if (m_life != life) {
-        return !IsDown();
+        return LostInHook(p, header);
     }
     const Ipv4Address next = SelectNextHop(dst, header.GetSource(), prev, p);
     if (m_life != life) {
-        return !IsDown();
+        return LostInHook(p, header);
     }
     if (next != Ipv4Address()) {
         OnDataForwarded(p, header, next);
         if (m_life != life) {
-            return !IsDown();
+            return LostInHook(p, header);
         }
         ForwardData(p, header, next, ucb);
         return true;
@@ -601,10 +599,23 @@ bool SwarmRoutingBase::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
     return true;
 }
 
+bool SwarmRoutingBase::LostInHook(Ptr<const Packet> p, const Ipv4Header& header) {
+    if (IsDown()) {
+        return false;  // ns-3 reports the drop
+    }
+    // The restarted node must not answer for the packet (false makes ns-3 send
+    // an ICMP error), so the loss is reported here.
+    m_queue->LoseNodeDown(p, header);
+    return true;
+}
+
 void SwarmRoutingBase::ForwardData(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address next,
                                    const UnicastForwardCallback& ucb) {
     if (IsDown()) {
-        return;  // as the control sends: a down node transmits nothing (#381)
+        // As the control sends, a down node transmits nothing; the packet is
+        // reported as Defer reports one (#381).
+        m_queue->LoseNodeDown(p, header);
+        return;
     }
     const NextHopRoute hop = ResolveNextHop(next);  // once per forward (#46)
     const int32_t ifIdx = hop.ifIdx;
@@ -780,7 +791,7 @@ void SwarmRoutingBase::ReleaseDeferred(Ipv4Address dst) {
         // held was, and not the new life's if it is up again.
         std::move(held.begin() + static_cast<std::ptrdiff_t>(i), held.end(),
                   std::back_inserter(back));
-        m_queue->LoseReleased(back);
+        m_queue->LoseNodeDown(back);
         return;
     }
     if (!back.empty()) {

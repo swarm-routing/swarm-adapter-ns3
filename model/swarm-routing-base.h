@@ -340,8 +340,11 @@ protected:
     /// "Control packets go one hop" above): it is not relayed beyond the
     /// next hop it resolves to.
     void UnicastControl(Ptr<Packet> p, Ipv4Address neighbor);
-    /// Forwards a data packet to `next` (stamps SwarmPrevHopTag). Nothing is
-    /// sent while the node is down.
+    /// Forwards a data packet to `next` (stamps SwarmPrevHopTag). While the
+    /// node is down nothing is sent: the packet is lost, and reported once by
+    /// the deferred queue's Drop trace and counts (NodeDown), as Defer does.
+    /// The base owns the packet from here on: the caller, which gets no error
+    /// callback, must not report it again.
     void ForwardData(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address next,
                      const UnicastForwardCallback& ucb);
     /// Sends data packet `p` (from OnDataUndelivered) to neighbour `next`,
@@ -477,6 +480,9 @@ private:
     void RefreshPorts() const;
     int32_t InterfaceTowards(Ipv4Address next) const;
     void PurgeTick();
+    /// RouteInput's result for a packet whose node went down in a hook; reports
+    /// the loss when ns-3 will not (#381).
+    bool LostInHook(Ptr<const Packet> p, const Ipv4Header& header);
     void RecvSocket(Ptr<Socket> socket);
     void WifiTxFailure(Ipv4Address neighbor, Mac48Address mac, Ptr<const Packet> datagram);
     void IslLinkChanged(Ipv4Address peer, bool up);

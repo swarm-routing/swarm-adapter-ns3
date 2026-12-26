@@ -226,11 +226,18 @@ void DeferredPacketQueue::Flush() {
     }
 }
 
-void DeferredPacketQueue::LoseReleased(const std::vector<DeferredPacket>& entries) {
+void DeferredPacketQueue::LoseNodeDown(const std::vector<DeferredPacket>& entries) {
     for (const auto& e : entries) {
         ++m_stats.enqueued;
         Drop(e, DeferredDropReason::NodeDown);
     }
+}
+
+void DeferredPacketQueue::LoseNodeDown(Ptr<const Packet> p, const Ipv4Header& header) {
+    DeferredPacket e;
+    e.packet = p;
+    e.header = header;
+    LoseNodeDown({e});
 }
 
 bool DeferredPacketQueue::Has(Ipv4Address dst) const {
