@@ -46,7 +46,9 @@ docker run --rm -v "$PWD:/src/swarm-core:ro" ghcr.io/swarm-routing/ns3-dev:lates
 
 The first builds the module and runs its test suite; the second prints the
 seeded draws the determinism gate compares (the same twice for `--seed=1`,
-different for `--seed=2`). To use the module in your own tree, vcpkg or an
+different for `--seed=2`). With no local setup, open the repository in GitHub
+Codespaces or as a VS Code dev container: it builds the module and runs its
+suite when it is created. To use the module in your own tree, vcpkg or an
 image: [docs/install.md](docs/install.md); every command:
 [docs/development.md](docs/development.md).
 

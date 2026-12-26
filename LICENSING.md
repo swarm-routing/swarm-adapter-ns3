@@ -9,6 +9,7 @@
 | `tools/` | standalone scripts (checks, release, data handling) | `MIT OR GPL-2.0-only` |
 | `tools/checks/tests/` | the `tools/checks` scripts' self-tests run under coverage (`ci.yml` `python-quality`) | `MIT OR GPL-2.0-only` |
 | `model/`, `helper/`, `test/`, `examples/`, `CMakeLists.txt`, `swarm-core.lock` | the `swarm-core` ns-3 contrib module, and the swarm-routing/swarm-core release it builds on (#231) | `GPL-2.0-only` |
+| `.devcontainer/` | the dev container (#184) | `GPL-2.0-only` |
 | `docs`, `README.md`, `AGENTS.md`, `CLAUDE.md` | docs | `GPL-2.0-only` |
 | everything else | | `GPL-2.0-only` |
 
