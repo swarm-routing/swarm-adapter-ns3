@@ -304,18 +304,18 @@ protected:
 
     // Control packets go one hop (#192). Every control socket the base opens
     // (NotifyInterfaceUp) sends with IP TTL 1, so BroadcastControl,
-    // BroadcastControlOn, BroadcastBeacon and UnicastControl reach one-hop
+    // BroadcastControlOn, BroadcastBeacon and UnicastControl(p, neighbor) reach one-hop
     // neighbours only. A unicast control packet whose route goes through a
     // gateway, because its destination is not on the link (a stale next hop,
     // or an adapter's RouteOutput that routes it), is not relayed: the
     // gateway drops it, as TTL-exceeded (with an ICMP error back) when its
     // RouteInput forwards it at the IP layer, and the base's own RouteInput
     // forwards no transit control packet at all. A protocol that needs a control
-    // packet relayed at the IP layer sends it on a socket of its own at the
-    // default TTL, as swarm-routing/AntHocNet#1083 does for its unicast ants
-    // (one socket per interface, bound to the device, receiving nothing: the
-    // base's sockets still receive). Documented behaviour of v1.0.0
-    // (docs/api-policy.md).
+    // packet relayed at the IP layer sends it with the UnicastControl overload
+    // that takes a TTL. Do not open a socket of its own for that, as
+    // swarm-routing/AntHocNet#1083 did: bound to no address, it can take
+    // control packets meant for the base's sockets, and its packets may leave
+    // with another sender address (swarm-routing/AntHocNet#1418).
 
     /// One-hop broadcast of a control message on every interface. Nothing
     /// is sent while the node is down; neither is a unicast.
@@ -350,6 +350,10 @@ protected:
     /// "Control packets go one hop" above): it is not relayed beyond the
     /// next hop it resolves to.
     void UnicastControl(Ptr<Packet> p, Ipv4Address neighbor);
+    /// The same send, from the same socket and so with the same source
+    /// address, at IP TTL `ttl`; 0 takes ns-3's default (Ipv4L3Protocol's
+    /// DefaultTtl). For a packet a gateway relays at the IP layer.
+    void UnicastControl(Ptr<Packet> p, Ipv4Address neighbor, uint8_t ttl);
     /// Forwards a data packet to `next` (stamps SwarmPrevHopTag). While the
     /// node is down nothing is sent: the packet is lost, and reported once by
     /// the deferred queue's Drop trace and counts (NodeDown), as Defer does.
@@ -485,6 +489,8 @@ private:
     /// Holds a start back until it has taken the whole node down (#384).
     friend class SwarmLifecycleHelper;
     Ptr<Node> NodeOf() const;
+    /// Sends `p` to `to` on a control socket, at IP TTL `ttl` (0: the default).
+    void SendControl(Ptr<Socket> socket, Ptr<Packet> p, Ipv4Address to, uint8_t ttl);
     Ptr<Ipv4Route> LoopbackRoute(const Ipv4Header& header, Ptr<NetDevice> oif) const;
     Ptr<Ipv4Route> DirectRoute(Ipv4Address dst, Ipv4Address next, Ipv4Address src) const;
     /// The same, through a resolved next hop (ResolveNextHop).

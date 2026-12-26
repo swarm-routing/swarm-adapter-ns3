@@ -176,6 +176,11 @@ public:
         Observer().onControlSent(kMessage, false, size);
     }
 
+    /// A unicast control message at a TTL of its own.
+    void UnicastWithTtl(Ipv4Address to, uint32_t size, uint8_t ttl) {
+        UnicastControl(Create<Packet>(size), to, ttl);
+    }
+
     /// A hello on one interface only (BroadcastControlOn, #166).
     bool HelloOn(uint32_t iface) { return BroadcastControlOn(Create<Packet>(4), iface); }
 
@@ -2321,7 +2326,7 @@ private:
 /// TTL 1, so a unicast control packet to a node two hops away dies at the
 /// relay as TTL-exceeded even when the relay forwards it, while one to a
 /// neighbour arrives; the same packet from a socket of the protocol's own at
-/// the default TTL is relayed (swarm-routing/AntHocNet#1083's remedy).
+/// the default TTL is relayed.
 class ControlTtlTestCase : public TestCase {
 public:
     ControlTtlTestCase()
@@ -2379,6 +2384,70 @@ private:
         NS_TEST_ASSERT_MSG_EQ(Toy(n2)->controlLog.size(), 1u, "n2 got the relayed one only");
         NS_TEST_EXPECT_MSG_NE(Toy(n2)->controlLog[0].find("10.1.1.1->10.1.2.2 11"),
                               std::string::npos, "the own socket's packet was relayed");
+        Simulator::Destroy();
+    }
+};
+
+/// UnicastControl with a TTL: 0 leaves at ns-3's default and is relayed, from
+/// the interface's own address; the two-argument form and every broadcast stay
+/// at TTL 1, also one sent from inside the overload's own send.
+class ControlTtlOverloadTestCase : public TestCase {
+public:
+    ControlTtlOverloadTestCase()
+        : TestCase("glue: UnicastControl with a TTL is relayed; every other control "
+                   "packet keeps TTL 1") {}
+
+private:
+    void DoRun() override {
+        SwarmCoreSeed(1);
+        Line line("10Mbps");
+        Ptr<Node> n0 = line.nodes.Get(0);
+        Ptr<Node> n1 = line.nodes.Get(1);
+        Ptr<Node> n2 = line.nodes.Get(2);
+        const Ipv4Address n2a = Addr(n2, 1);
+        Toy(n1)->routes[n2a] = n2a;
+        Toy(n1)->relayAll = true;
+
+        std::vector<std::string> sent;  // n0's outgoing UDP packets: destination and TTL
+        bool nested = false;            // broadcast from inside the next send
+        n0->GetObject<Ipv4L3Protocol>()->TraceConnectWithoutContext(
+            "Tx", Callback<void, Ptr<const Packet>, Ptr<Ipv4>, uint32_t>([&](Ptr<const Packet> p,
+                                                                             Ptr<Ipv4>, uint32_t) {
+                Ipv4Header h;
+                if (!p->PeekHeader(h) || h.GetProtocol() != 17) {
+                    return;
+                }
+                std::ostringstream os;
+                os << h.GetSource() << ">" << h.GetDestination() << " " << uint32_t(h.GetTtl());
+                sent.push_back(os.str());
+                if (nested) {
+                    nested = false;
+                    Toy(n0)->SendHelloNow();
+                }
+            }));
+
+        Simulator::Schedule(Seconds(1.0), [&]() {
+            Toy(n0)->UnicastWithTtl(n2a, 9, 0);
+            Toy(n0)->UnicastMessage(n2a, 7);
+            Toy(n0)->UnicastWithTtl(n2a, 11, 5);
+            Toy(n0)->SendHelloNow();
+        });
+        Simulator::Schedule(Seconds(2.0), [&]() {
+            nested = true;
+            Toy(n0)->UnicastWithTtl(n2a, 13, 0);
+        });
+        Simulator::Stop(Seconds(3));
+        Simulator::Run();
+
+        const std::vector<std::string> want = {"10.1.1.1>10.1.2.2 64", "10.1.1.1>10.1.2.2 1",
+                                               "10.1.1.1>10.1.2.2 5",  "10.1.1.1>10.1.1.255 1",
+                                               "10.1.1.1>10.1.2.2 64", "10.1.1.1>10.1.1.255 1"};
+        NS_TEST_ASSERT_MSG_EQ(sent.size(), want.size(), "n0 sent six UDP packets");
+        for (std::size_t i = 0; i < want.size(); ++i) {
+            NS_TEST_EXPECT_MSG_EQ(sent[i], want[i], "packet " << i);
+        }
+        NS_TEST_EXPECT_MSG_EQ(Toy(n2)->controlLog.size(), 3u,
+                              "the relay forwarded the three with a TTL above 1");
         Simulator::Destroy();
     }
 };
@@ -4048,6 +4117,7 @@ std::vector<TestCase*> MakeGlueTestCases() {
             new FragmentsTestCase(FragmentsTestCase::Variant::ShortLast),
             new DeferFromAdapterTestCase,
             new ControlTtlTestCase,
+            new ControlTtlOverloadTestCase,
             new IslMonitorTestCase,
             new IslHelloSuppressionTestCase,
             new IslHelloHybridTestCase,

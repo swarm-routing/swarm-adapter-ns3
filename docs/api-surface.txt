@@ -226,6 +226,7 @@ ns3 function ns3::SwarmRoutingBase::StartDiscovery protected virtual: void (Ipv4
 ns3 function ns3::SwarmRoutingBase::SwarmRoutingBase public: void ()
 ns3 function ns3::SwarmRoutingBase::Timers protected: swarm::core::ITimerScheduler &()
 ns3 function ns3::SwarmRoutingBase::UnicastControl protected: void (Ptr<Packet>, Ipv4Address)
+ns3 function ns3::SwarmRoutingBase::UnicastControl protected: void (Ptr<Packet>, Ipv4Address, uint8_t)
 ns3 function ns3::SwarmRoutingBase::~SwarmRoutingBase public: void () noexcept
 ns3 function ns3::SwarmRoutingHelper::AssignStreams public: int64_t (const NodeContainer &, int64_t) const
 ns3 function ns3::SwarmRoutingHelper::CollectStats public static: SwarmRoutingStats (const NodeContainer &)

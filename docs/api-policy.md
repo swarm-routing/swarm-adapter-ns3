@@ -32,12 +32,12 @@ swarm-core's headers' comments are the primitives'. One rule there is easy to mi
 because the CI smokes are too short to show it (#192): **control packets go
 one hop.** Every control socket the base opens sends with IP TTL 1
 (`NotifyInterfaceUp`), so `BroadcastControl`, `BroadcastControlOn`,
-`BroadcastBeacon` and `UnicastControl` reach one-hop neighbours only. A unicast
+`BroadcastBeacon` and `UnicastControl(p, neighbor)` reach one-hop neighbours only. A unicast
 control packet routed through a gateway is not relayed: the gateway drops it as
 TTL-exceeded if its routing forwards it, and the base's own `RouteInput`
 forwards no transit control packet. A protocol that needs a control packet
-relayed at the IP layer sends it on a socket of its own at the default TTL, as
-swarm-routing/AntHocNet#1083 does for its unicast ants. This is documented
+relayed at the IP layer sends it with the `UnicastControl` overload that takes a
+TTL, never on a socket of its own (swarm-routing/AntHocNet#1418). This is documented
 behaviour of v1.0.0, pinned by the glue test "control sockets send with TTL 1":
 raising the TTL would change consumers' default output, so it is a breaking
 change; a routed control send beside it would be a minor, added only once a

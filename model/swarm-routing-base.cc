@@ -872,6 +872,13 @@ void SwarmRoutingBase::NotifyAddAddress(uint32_t, Ipv4InterfaceAddress) {}
 
 void SwarmRoutingBase::NotifyRemoveAddress(uint32_t, Ipv4InterfaceAddress) {}
 
+// Takes the socket by value: the send may close it and drop the base's own
+// reference (#381).
+void SwarmRoutingBase::SendControl(Ptr<Socket> socket, Ptr<Packet> p, Ipv4Address to, uint8_t ttl) {
+    socket->SetIpTtl(ttl);  // each send its own: one may run inside another's
+    socket->SendTo(p, 0, InetSocketAddress(to, ControlPort()));
+}
+
 void SwarmRoutingBase::BroadcastControl(Ptr<Packet> p) {
     if (IsDown()) {
         return;
@@ -880,9 +887,7 @@ void SwarmRoutingBase::BroadcastControl(Ptr<Packet> p) {
     // the node, which closes the sockets walked here (#381).
     const uint64_t life = m_life;
     for (std::size_t i = 0; i < m_sockets.size() && m_life == life; ++i) {
-        const Ptr<Socket> socket = m_sockets[i].socket;
-        socket->SendTo(p->Copy(), 0,
-                       InetSocketAddress(m_sockets[i].iface.GetBroadcast(), ControlPort()));
+        SendControl(m_sockets[i].socket, p->Copy(), m_sockets[i].iface.GetBroadcast(), 1);
     }
 }
 
@@ -892,8 +897,7 @@ bool SwarmRoutingBase::BroadcastControlOn(Ptr<Packet> p, uint32_t interface) {
     }
     for (const auto& kv : m_sockets) {
         if (kv.ifIndex == static_cast<int32_t>(interface)) {
-            const Ptr<Socket> socket = kv.socket;  // the send may close it (#381)
-            socket->SendTo(p, 0, InetSocketAddress(kv.iface.GetBroadcast(), ControlPort()));
+            SendControl(kv.socket, p, kv.iface.GetBroadcast(), 1);
             return true;
         }
     }
@@ -910,9 +914,7 @@ uint32_t SwarmRoutingBase::BroadcastBeacon(Ptr<Packet> p) {
         if (BeaconSuppressed(static_cast<uint32_t>(m_sockets[i].ifIndex))) {
             continue;
         }
-        const Ptr<Socket> socket = m_sockets[i].socket;
-        socket->SendTo(p->Copy(), 0,
-                       InetSocketAddress(m_sockets[i].iface.GetBroadcast(), ControlPort()));
+        SendControl(m_sockets[i].socket, p->Copy(), m_sockets[i].iface.GetBroadcast(), 1);
         ++sent;
     }
     return sent;
@@ -995,6 +997,10 @@ void SwarmRoutingBase::AnnounceLinkStatePeers() {
 }
 
 void SwarmRoutingBase::UnicastControl(Ptr<Packet> p, Ipv4Address neighbor) {
+    UnicastControl(p, neighbor, 1);
+}
+
+void SwarmRoutingBase::UnicastControl(Ptr<Packet> p, Ipv4Address neighbor, uint8_t ttl) {
     if (IsDown()) {
         return;
     }
@@ -1004,9 +1010,8 @@ void SwarmRoutingBase::UnicastControl(Ptr<Packet> p, Ipv4Address neighbor) {
     for (const auto& kv : m_sockets) {
         if (kv.ifIndex == hop.ifIdx) {
             m_directTo = hop.gateway;
-            m_directHop = hop;                     // the route resolved here, not resolved again
-            const Ptr<Socket> socket = kv.socket;  // the send may close it (#381)
-            socket->SendTo(p, 0, InetSocketAddress(hop.gateway, ControlPort()));
+            m_directHop = hop;  // the route resolved here, not resolved again
+            SendControl(kv.socket, p, hop.gateway, ttl);
             m_directTo = Ipv4Address();
             return;
         }
