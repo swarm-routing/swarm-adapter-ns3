@@ -28,12 +28,13 @@
 // are down from the operation's own instant, and a sending radio receives
 // nothing. A start before the frame ends leaves the radio on.
 //
-// Do not call Apply, or the protocol's Start, Shutdown or Crash, from inside a
-// callback: a trace sink, an error callback, a PHY or MAC listener. Schedule
-// the call instead (Simulator::ScheduleNow): it then runs at the same simulated
-// time, after the operation under way. The helper and SwarmRoutingBase cope
-// with many such calls (a start asked during a teardown waits for its end),
-// which is robustness, not a promise.
+// Apply from inside a callback: the contract of SwarmRoutingBase's lifecycle
+// holds for this module's callbacks, and a start asked during a teardown takes
+// effect once the interfaces and radios are down too. From a trace source or
+// listener of ns-3's Wi-Fi PHY and MAC, always schedule it
+// (Simulator::ScheduleNow): it switches the radio off in the middle of ns-3's
+// own work, and ns-3 then aborts (in PhyTxBegin, PhyRxBegin or the MAC queue's
+// Enqueue, for example).
 //
 //   SwarmLifecycleHelper life;
 //   life.Schedule(Seconds(20), nodes.Get(3), SwarmLifecycleOp::Crash);

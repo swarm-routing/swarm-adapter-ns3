@@ -49,11 +49,19 @@ Before #288 the radio stayed on and kept acknowledging,
 so crash results on Wi-Fi from an earlier release differ: compare crash
 scenarios only within one release.
 
-Do not call `SwarmLifecycleHelper::Apply`, or a protocol's `Start`, `Shutdown`
-or `Crash`, from inside a callback (a trace sink, an error callback, a PHY or
-MAC listener). Schedule the call with `Simulator::ScheduleNow`: it then runs at
-the same simulated time, after the operation under way. The module copes with
-many direct calls (#381, #384), but that is robustness, not a promise.
+`Start`, `Shutdown`, `Crash` and `SwarmLifecycleHelper::Apply` called directly
+from inside a callback of this module (#381, #384):
+
+- Promised: the simulation does not abort, and a start asked during the
+  teardown takes effect once that is complete.
+- Not specified: what the interrupted call still does. A last control packet or
+  decision of the old life may leave, and state just cleared may get one stale
+  entry. A scenario that needs a clean cut schedules the call with
+  `Simulator::ScheduleNow`, at the same simulated time.
+- From a trace source or listener of ns-3's own Wi-Fi PHY and MAC, always
+  schedule `Apply`: it switches the radio off in the middle of ns-3's work, and
+  ns-3 then aborts (in `PhyTxBegin`, `PhyRxBegin` or the MAC queue's `Enqueue`,
+  for example).
 
 ## Pieces without two users
 
