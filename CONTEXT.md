@@ -34,9 +34,9 @@ written straight into and read out of an ns-3 `Buffer`), and a deferred queue
 without O(n²) rebuilds (#46). The node lifecycle (#43): `Shutdown`, `Crash`
 and `Start` on `SwarmRoutingBase`, with `SwarmLifecycleHelper` scripting the
 same failure for every arm. The energy-aware link metric (#2):
-`EnergyMetric` (`core/swarm-energy-metric.h`), AntHocNet's `energy` metric
+`EnergyMetric` (swarm-core's `core/swarm-energy-metric.h`), AntHocNet's `energy` metric
 bit for bit, each relay pricing its own hop at 1 / residual energy. The fuzzy
-composite link metric (#3): `FuzzyMetric` (`core/swarm-fuzzy-metric.h`), a
+composite link metric (#3): `FuzzyMetric` (swarm-core's `core/swarm-fuzzy-metric.h`), a
 nine-rule delay x stability table whose quality is divided by hop count,
 with `LinkObservation::stability` as its new input; every breakpoint and rule
 is a repo choice.
@@ -87,7 +87,7 @@ service-time sample (AntHocNet's `NotifyAckedMpdu` counts it).
 - **Which primitives count as shared** (golden rule 11): #8 took the ports, wire
   helpers, visited path, dedup history, pheromone table, roulette, evaporation,
   `RouteDecision` and `ILinkMetric`; `IRouterObserver` followed, widened for
-  every protocol (#42, `core/swarm-observer.h`). AntHocNet's
+  every protocol (#42, swarm-core's `core/swarm-observer.h`). AntHocNet's
   `GenerationTracker`, its regular/virtual table split, reinforcement formula,
   `IKinematics` and concrete metrics stayed behind; the maintainer confirms
   the list.
