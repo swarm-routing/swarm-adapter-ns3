@@ -33,9 +33,11 @@
 #include "ns3/string.h"
 #include "ns3/swarm-core-module.h"
 #include "ns3/tag.h"
+#include "ns3/txop.h"
 #include "ns3/udp-socket-factory.h"
 #include "ns3/uinteger.h"
 #include "ns3/wifi-helper.h"
+#include "ns3/wifi-mac-queue.h"
 #include "ns3/yans-wifi-helper.h"
 
 #include <array>
@@ -43,6 +45,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <sstream>
 #include <string>
@@ -140,6 +143,18 @@ public:
     bool probeRan = false;
     static constexpr uint32_t kLeavingSize = 5;
 
+    /// What a named hook runs, once, before its own work: a callback that takes
+    /// the node down or restarts it in the middle of the base's (#381).
+    std::map<std::string, std::function<void()>> inHook;
+
+    void RunHook(const std::string& name) {
+        if (auto it = inHook.find(name); it != inHook.end()) {
+            const std::function<void()> run = std::move(it->second);
+            inHook.erase(it);
+            run();
+        }
+    }
+
     void ArmProbe(double delay) {
         Timers().schedule(delay, [this]() { probeRan = true; });
     }
@@ -202,7 +217,9 @@ protected:
             return Ipv4Address();
         }
         auto it = routes.find(dst);
-        return it == routes.end() ? Ipv4Address() : it->second;
+        const Ipv4Address next = it == routes.end() ? Ipv4Address() : it->second;
+        RunHook("select");
+        return next;
     }
 
     uint8_t HoldClassFor(Ipv4Address /*dst*/) override { return holdClass; }
@@ -240,12 +257,14 @@ protected:
             Observer().onDataDecision(ToNodeAddress(header.GetDestination()),
                                       swarm::core::RouteAction::Deliver);
         }
+        RunHook("received");
         return true;
     }
 
     void OnDataForwarded(Ptr<const Packet>, const Ipv4Header& header, Ipv4Address) override {
         Observer().onDataDecision(ToNodeAddress(header.GetDestination()),
                                   swarm::core::RouteAction::Unicast);
+        RunHook("forwarded");
     }
 
     bool RouteInput(Ptr<const Packet> p, const Ipv4Header& header, Ptr<const NetDevice> idev,
@@ -271,6 +290,7 @@ protected:
         if (crashOnLinkFailure) {
             Crash();
         }
+        RunHook("failure");
     }
 
     void OnTxFailure(Ipv4Address neighbor, Mac48Address mac, Ptr<const Packet> p,
@@ -292,6 +312,7 @@ protected:
     // brings back the static ones.
     void DoNodeShutdown() override {
         lifecycleLog.emplace_back("shutdown");
+        RunHook("shutdown");
         BroadcastControl(Create<Packet>(kLeavingSize));
         routes.clear();
     }
@@ -308,9 +329,13 @@ protected:
         if (helloInterval > 0.0) {
             ScheduleHello();  // the crash cancelled it
         }
+        RunHook("start");
     }
 
-    void OnLinkUp(Ipv4Address neighbor) override { ups.push_back(neighbor); }
+    void OnLinkUp(Ipv4Address neighbor) override {
+        ups.push_back(neighbor);
+        RunHook("up");
+    }
 
     void OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address failedNext,
                            Ipv4Address prev) override {
@@ -1367,6 +1392,693 @@ private:
                               "an unknown operation is refused");
     }
 };
+
+NetDeviceContainer AdhocWifi(NodeContainer& nodes, double spacing);  // below
+
+/// Work the base does after a callback that took the node down, or down and up
+/// again (#381): it belongs to a life that has ended, so none of it may happen.
+/// One case per place, on the line n0 - n1 - n2.
+class LifecycleReentryTestCase : public TestCase {
+public:
+    using Body = void (LifecycleReentryTestCase::*)(Line&);
+
+    LifecycleReentryTestCase(const std::string& what, Body body, bool islHelloSuppression = false)
+        : TestCase("glue: lifecycle change inside a callback: " + what), m_body(body),
+          m_suppression(islHelloSuppression) {}
+
+    static std::vector<TestCase*> All();
+
+private:
+    Body m_body;
+    bool m_suppression;
+
+    void DoRun() override {
+        SwarmCoreSeed(1);
+        Line line("10Mbps", m_suppression);
+        (this->*m_body)(line);
+        Simulator::Destroy();
+    }
+
+    static void At(double seconds, std::function<void()> run) {
+        Simulator::Schedule(Seconds(seconds), [run = std::move(run)]() { run(); });
+    }
+
+    /// The Lifecycle trace as "<state>:<op>".
+    static void LogLifecycle(Ptr<ToyProtocol> toy, std::vector<std::string>* out) {
+        toy->TraceConnectWithoutContext(
+            "Lifecycle",
+            MakeBoundCallback(
+                +[](std::vector<std::string>* o, SwarmNodeState st, SwarmLifecycleOp op) {
+                    o->push_back(std::to_string(static_cast<int>(st)) + ":" +
+                                 std::to_string(static_cast<int>(op)));
+                },
+                out));
+    }
+
+    /// Runs `run` for every packet the node's deferred queue drops.
+    static void OnDrop(Ptr<ToyProtocol> toy, std::function<void()>* run) {
+        toy->GetDeferredQueue()->TraceConnectWithoutContext(
+            "Drop", MakeBoundCallback(
+                        +[](std::function<void()>* r, Ptr<const Packet>, const Ipv4Header&,
+                            DeferredDropReason) { (*r)(); },
+                        run));
+    }
+
+    void ExpectBalanced(Ptr<ToyProtocol> toy) {
+        const DeferredQueueStats& s = toy->GetDeferredQueue()->Stats();
+        NS_TEST_EXPECT_MSG_EQ(s.enqueued,
+                              s.released + s.overflow + s.expired + s.discarded + s.nodeDown +
+                                  toy->GetDeferredQueue()->Size(),
+                              "the queue's counts add up");
+    }
+
+    /// PurgeTick, the node restarted by the drop of an expired packet: Start
+    /// has scheduled the purge timer, which must not be scheduled again.
+    void PurgeRestarts(Line& line) {
+        Ptr<ToyProtocol> t0 = Toy(line.nodes.Get(0));
+        const Ipv4Address n2a = Addr(line.nodes.Get(2), 1);
+        t0->GetDeferredQueue()->SetAttribute("MaxAge", TimeValue(Seconds(1)));
+        std::function<void()> restart = [t0]() {
+            t0->Crash();
+            t0->Start();
+        };
+        OnDrop(t0, &restart);
+        Ptr<Socket> src = Source(line.nodes.Get(0));
+        At(0.6, [&]() {
+            SendUdp(src, n2a, 100);  // no route: held, both expire in one purge
+            SendUdp(src, n2a, 100);
+        });
+        At(3.1, [&]() { SendUdp(src, n2a, 100); });
+        Simulator::Stop(Seconds(5));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(t0->IsDown(), false, "up after the restarts");
+        NS_TEST_EXPECT_MSG_EQ(t0->lifecycleLog.size(), 6u, "three crashes, three starts");
+        NS_TEST_EXPECT_MSG_EQ(t0->GetDeferredQueue()->Stats().expired, 3u,
+                              "the purge timer still runs after the restart");
+        ExpectBalanced(t0);
+    }
+
+    /// PurgeTick, the node crashed by the drop: no timer runs on a down node.
+    void PurgeCrashes(Line& line) {
+        Ptr<ToyProtocol> t0 = Toy(line.nodes.Get(0));
+        const Ipv4Address n2a = Addr(line.nodes.Get(2), 1);
+        t0->GetDeferredQueue()->SetAttribute("MaxAge", TimeValue(Seconds(1)));
+        std::function<void()> crash = [t0]() { t0->Crash(); };
+        OnDrop(t0, &crash);
+        Ptr<Socket> src = Source(line.nodes.Get(0));
+        At(0.6, [&]() { SendUdp(src, n2a, 100); });
+        uint64_t before = 0;
+        uint64_t after = 0;
+        At(5.1, [&]() {
+            for (uint32_t i = 1; i < 3; ++i) {
+                Toy(line.nodes.Get(i))->Crash();  // their purge timers are not the question
+            }
+        });
+        At(7.1, [&]() { before = Simulator::GetEventCount(); });
+        At(9.1, [&]() { after = Simulator::GetEventCount(); });
+        Simulator::Stop(Seconds(10));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(t0->IsDown(), true, "crashed by the drop");
+        NS_TEST_EXPECT_MSG_EQ(after - before, 1u, "no purge tick while down");
+    }
+
+    /// ForwardData from an adapter's own RouteInput on a down node.
+    void ForwardWhileDown(Line& line) {
+        Ptr<Node> n1 = line.nodes.Get(1);
+        const Ipv4Address n1a = Addr(n1, 1);
+        const Ipv4Address n2a = Addr(line.nodes.Get(2), 1);
+        Toy(line.nodes.Get(0))->routes[n2a] = n1a;
+        Toy(n1)->relayAll = true;
+        std::vector<std::string> rx;
+        Ptr<Socket> sink = Sink(line.nodes.Get(2), &rx);
+        Ptr<Socket> src = Source(line.nodes.Get(0));
+        At(1.0, [&]() {
+            Toy(n1)->Crash();
+            Toy(n1)->routes[n2a] = n2a;  // as an adapter that forwards from stale state
+        });
+        At(1.5, [&]() { SendUdp(src, n2a, 100); });
+        uint32_t drops = 0;
+        std::function<void()> count = [&]() { ++drops; };
+        OnDrop(Toy(n1), &count);
+        Simulator::Stop(Seconds(3));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(rx.size(), 0u, "a down node forwards nothing");
+        NS_TEST_EXPECT_MSG_EQ(drops, 1u, "the packet is reported lost, once");
+        NS_TEST_EXPECT_MSG_EQ(Toy(n1)->GetDeferredQueue()->Stats().nodeDown, 1u, "as NodeDown");
+        ExpectBalanced(Toy(n1));
+    }
+
+    /// ReleaseDeferred, the node taken down while it sends the first of three
+    /// held packets; `restart` brings it back at once, its route static.
+    void ReleaseInterrupted(Line& line, bool restart) {
+        Ptr<ToyProtocol> t0 = Toy(line.nodes.Get(0));
+        const Ipv4Address n1a = Addr(line.nodes.Get(1), 1);
+        const Ipv4Address n2a = Addr(line.nodes.Get(2), 1);
+        t0->pending[n2a] = n1a;
+        t0->staticRoutes[n2a] = n1a;
+        Toy(line.nodes.Get(1))->routes[n2a] = n2a;
+        t0->inHook["forwarded"] = [t0, restart]() {
+            t0->Crash();
+            if (restart) {
+                t0->Start();
+            }
+        };
+        std::vector<std::string> rx;
+        Ptr<Socket> sink = Sink(line.nodes.Get(2), &rx);
+        Ptr<Socket> src = Source(line.nodes.Get(0));
+        At(1.0, [&]() {
+            for (int i = 0; i < 3; ++i) {
+                SendUdp(src, n2a, 100);
+            }
+        });
+        Simulator::Stop(Seconds(3));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(rx.size(), 0u, "what the node held is lost with it");
+        const DeferredQueueStats& s = t0->GetDeferredQueue()->Stats();
+        NS_TEST_EXPECT_MSG_EQ(s.nodeDown, 3u, "each reported lost as NodeDown");
+        NS_TEST_EXPECT_MSG_EQ(s.byClass[0].forwarded, 0u, "none counted as forwarded");
+        NS_TEST_EXPECT_MSG_EQ(t0->GetDeferredQueue()->Size(), 0u, "none back in the queue");
+        ExpectBalanced(t0);
+    }
+    void ReleaseCrashes(Line& line) { ReleaseInterrupted(line, false); }
+    void ReleaseRestarts(Line& line) { ReleaseInterrupted(line, true); }
+
+    /// RouteInput at the relay n1, restarted inside hook `hook`: the packet
+    /// was the old life's, so it is neither forwarded nor held.
+    void RelayInterrupted(Line& line, const std::string& hook) {
+        Ptr<ToyProtocol> t1 = Toy(line.nodes.Get(1));
+        const Ipv4Address n1a = Addr(line.nodes.Get(1), 1);
+        const Ipv4Address n2a = Addr(line.nodes.Get(2), 1);
+        Toy(line.nodes.Get(0))->routes[n2a] = n1a;
+        t1->routes[n2a] = n2a;
+        t1->staticRoutes[n2a] = n2a;
+        t1->inHook[hook] = [t1]() {
+            t1->Crash();
+            t1->Start();
+        };
+        std::vector<std::string> rx;
+        Ptr<Socket> sink = Sink(line.nodes.Get(2), &rx);
+        Ptr<Socket> src = Source(line.nodes.Get(0));
+        At(1.0, [&]() { SendUdp(src, n2a, 100); });
+        At(2.0, [&]() { SendUdp(src, n2a, 100); });
+        Simulator::Stop(Seconds(3));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(t1->lifecycleLog.size(), 2u, "the hook ran");
+        NS_TEST_EXPECT_MSG_EQ(rx.size(), 1u, "only the packet after the restart arrives");
+        NS_TEST_EXPECT_MSG_EQ(t1->GetDeferredQueue()->Stats().nodeDown, 1u,
+                              "the packet before it is reported lost, once");
+        NS_TEST_EXPECT_MSG_EQ(t1->GetDeferredQueue()->Size(), 0u, "nothing held");
+        ExpectBalanced(t1);
+    }
+    void RelayReceived(Line& line) { RelayInterrupted(line, "received"); }
+    void RelaySelect(Line& line) { RelayInterrupted(line, "select"); }
+    void RelayForwarded(Line& line) { RelayInterrupted(line, "forwarded"); }
+
+    /// RouteInput at the destination, crashed by OnDataReceived.
+    void DeliverCrashes(Line& line) {
+        Ptr<ToyProtocol> t1 = Toy(line.nodes.Get(1));
+        const Ipv4Address n1a = Addr(line.nodes.Get(1), 1);
+        Toy(line.nodes.Get(0))->routes[n1a] = n1a;
+        t1->inHook["received"] = [t1]() { t1->Crash(); };
+        std::vector<std::string> rx;
+        Ptr<Socket> sink = Sink(line.nodes.Get(1), &rx);
+        Ptr<Socket> src = Source(line.nodes.Get(0));
+        At(1.0, [&]() { SendUdp(src, n1a, 100); });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(t1->IsDown(), true, "the hook crashed the node");
+        NS_TEST_EXPECT_MSG_EQ(rx.size(), 0u, "a down node delivers nothing");
+    }
+
+    /// RouteOutput at the source, crashed inside hook `hook`.
+    void SourceInterrupted(Line& line, const std::string& hook) {
+        Ptr<ToyProtocol> t0 = Toy(line.nodes.Get(0));
+        const Ipv4Address n1a = Addr(line.nodes.Get(1), 1);
+        t0->routes[n1a] = n1a;
+        t0->inHook[hook] = [t0]() { t0->Crash(); };
+        std::vector<std::string> rx;
+        Ptr<Socket> sink = Sink(line.nodes.Get(1), &rx);
+        Ptr<Socket> src = Source(line.nodes.Get(0));
+        int sent = 0;
+        At(1.0, [&]() {
+            sent = src->SendTo(Create<Packet>(100), 0, InetSocketAddress(n1a, kDataPort));
+        });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(t0->IsDown(), true, "the hook crashed the node");
+        NS_TEST_EXPECT_MSG_EQ(sent, -1, "no route on a node that just went down");
+        NS_TEST_EXPECT_MSG_EQ(rx.size(), 0u, "and nothing leaves");
+    }
+    void SourceSelect(Line& line) { SourceInterrupted(line, "select"); }
+    void SourceForwarded(Line& line) { SourceInterrupted(line, "forwarded"); }
+
+    /// Start called from the teardown (a NodeDown drop): it runs once the
+    /// teardown is complete, so the new life keeps what it sets up.
+    void FlushRestarts(Line& line) {
+        Ptr<ToyProtocol> t0 = Toy(line.nodes.Get(0));
+        const Ipv4Address n1a = Addr(line.nodes.Get(1), 1);
+        const Ipv4Address n2a = Addr(line.nodes.Get(2), 1);
+        const Ipv4Address canonical("10.9.9.9");
+        std::vector<std::string> lifecycle;
+        LogLifecycle(t0, &lifecycle);
+        std::function<void()> start = [t0]() { t0->Start(); };
+        OnDrop(t0, &start);
+        t0->inHook["start"] = [&]() { t0->PeerRoute(canonical, 1, n1a); };
+        Ptr<Socket> src = Source(line.nodes.Get(0));
+        At(0.5, [&]() { SendUdp(src, n2a, 100); });
+        At(1.0, [&]() { t0->Crash(); });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(t0->IsDown(), false, "restarted");
+        NS_TEST_EXPECT_MSG_EQ((lifecycle == std::vector<std::string>{"1:2", "0:0"}), true,
+                              "(Down, Crash), then (Up, Start)");
+        NS_TEST_EXPECT_MSG_EQ(t0->ResolveNextHop(canonical).gateway, n1a,
+                              "the peer DoNodeStart learned is kept");
+    }
+
+    /// A crash called while the teardown runs cancels the start asked before it.
+    void FlushStartThenCrash(Line& line) {
+        Ptr<ToyProtocol> t0 = Toy(line.nodes.Get(0));
+        const Ipv4Address n2a = Addr(line.nodes.Get(2), 1);
+        std::function<void()> both = [t0]() {
+            t0->Start();
+            t0->Crash();
+        };
+        OnDrop(t0, &both);
+        Ptr<Socket> src = Source(line.nodes.Get(0));
+        At(0.5, [&]() { SendUdp(src, n2a, 100); });
+        At(1.0, [&]() { t0->Crash(); });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(t0->IsDown(), true, "the last operation wins");
+        NS_TEST_EXPECT_MSG_EQ((t0->lifecycleLog == std::vector<std::string>{"crash"}), true,
+                              "no start ran");
+    }
+
+    /// Start, the node crashed again by DoNodeStart.
+    void StartCrashes(Line& line) {
+        Ptr<ToyProtocol> t0 = Toy(line.nodes.Get(0));
+        std::vector<std::string> lifecycle;
+        LogLifecycle(t0, &lifecycle);
+        t0->inHook["start"] = [t0]() { t0->Crash(); };
+        At(1.0, [&]() { t0->Crash(); });
+        At(2.0, [&]() { t0->Start(); });
+        Simulator::Stop(Seconds(3));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(t0->IsDown(), true, "down again");
+        NS_TEST_EXPECT_MSG_EQ((lifecycle == std::vector<std::string>{"1:2", "1:2"}), true,
+                              "no Start event for a start that did not hold");
+    }
+
+    /// Shutdown, the node crashed by DoNodeShutdown: one change, one event.
+    void ShutdownCrashes(Line& line) {
+        Ptr<ToyProtocol> t0 = Toy(line.nodes.Get(0));
+        std::vector<std::string> lifecycle;
+        LogLifecycle(t0, &lifecycle);
+        t0->inHook["shutdown"] = [t0]() { t0->Crash(); };
+        At(1.0, [&]() { t0->Shutdown(); });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ((lifecycle == std::vector<std::string>{"1:2"}), true,
+                              "the crash's event only");
+    }
+
+    /// Shutdown called by a sink of the leaving control itself (a battery that
+    /// runs out on it, say): it is under way already.
+    void ShutdownShutsDown(Line& line) {
+        Ptr<Node> n0 = line.nodes.Get(0);
+        std::vector<std::string> lifecycle;
+        LogLifecycle(Toy(n0), &lifecycle);
+        uint32_t frames = 0;
+        std::function<void()> shutdown = [&]() {
+            if (++frames < 10) {  // bounds the recursion under test
+                Toy(n0)->Shutdown();
+            }
+        };
+        n0->GetObject<Ipv4L3Protocol>()->TraceConnectWithoutContext(
+            "Tx",
+            MakeBoundCallback(
+                +[](std::function<void()>* r, Ptr<const Packet>, Ptr<Ipv4>, uint32_t) { (*r)(); },
+                &shutdown));
+        At(1.0, [&]() { Toy(n0)->Shutdown(); });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(frames, 1u, "one leaving control");
+        NS_TEST_EXPECT_MSG_EQ((lifecycle == std::vector<std::string>{"1:1"}), true, "one shutdown");
+    }
+
+    /// The helper's crash inside a send: it closes the node's sockets while
+    /// the broadcast walks them.
+    void SendCrashes(Line& line, bool beacon) {
+        Ptr<Node> n1 = line.nodes.Get(1);
+        Toy(n1)->beacon = beacon;
+        std::function<void()> crash = [n1]() {
+            if (!Toy(n1)->IsDown()) {
+                SwarmLifecycleHelper::Apply(n1, SwarmLifecycleOp::Crash);
+            }
+        };
+        n1->GetObject<Ipv4L3Protocol>()->TraceConnectWithoutContext(
+            "Tx",
+            MakeBoundCallback(
+                +[](std::function<void()>* r, Ptr<const Packet>, Ptr<Ipv4>, uint32_t) { (*r)(); },
+                &crash));
+        At(1.0, [&]() { Toy(n1)->SendHelloNow(); });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(Toy(n1)->IsDown(), true, "crashed by its first frame");
+        NS_TEST_EXPECT_MSG_EQ(Toy(line.nodes.Get(2))->controlLog.size(), 0u,
+                              "nothing on the second interface");
+    }
+    void BroadcastCrashes(Line& line) { SendCrashes(line, false); }
+    void BeaconCrashes(Line& line) { SendCrashes(line, true); }
+
+    /// The peer announcements at start, the node crashed by the first one.
+    void AnnounceCrashes(Line& line) {
+        Ptr<Node> n1 = line.nodes.Get(1);
+        Toy(n1)->inHook["up"] = [n1]() { Toy(n1)->Crash(); };
+        Simulator::Stop(Seconds(1));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(Toy(n1)->IsDown(), true, "crashed by the first announcement");
+        NS_TEST_EXPECT_MSG_EQ(Toy(n1)->ups.size(), 1u, "the second peer is not announced");
+    }
+
+    /// NotifyInterfaceUp, the node restarted by the OnLinkUp it causes: the
+    /// restart has opened the interface's sockets already.
+    void InterfaceUpRestarts(Line& line) {
+        Ptr<Node> n1 = line.nodes.Get(1);
+        Ptr<Ipv4> ipv4 = n1->GetObject<Ipv4>();
+        At(1.0, [&]() { ipv4->SetDown(2); });
+        At(2.0, [&]() {
+            Toy(n1)->inHook["up"] = [n1]() {
+                SwarmLifecycleHelper::Apply(n1, SwarmLifecycleOp::Crash);
+                SwarmLifecycleHelper::Apply(n1, SwarmLifecycleOp::Start);
+            };
+            ipv4->SetUp(2);
+        });
+        uint32_t frames = 0;
+        At(3.0, [&]() {
+            n1->GetObject<Ipv4L3Protocol>()->TraceConnectWithoutContext(
+                "Tx",
+                MakeBoundCallback(
+                    +[](uint32_t* n, Ptr<const Packet>, Ptr<Ipv4>, uint32_t) { ++*n; }, &frames));
+            Toy(n1)->SendHelloNow();
+        });
+        Simulator::Stop(Seconds(4));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(Toy(n1)->lifecycleLog.size(), 2u, "the hook ran");
+        NS_TEST_EXPECT_MSG_EQ(frames, 2u, "one socket per interface, one hello on each");
+    }
+
+    /// The new life's own Shutdown, asked by DoNodeStart while the old life's
+    /// is still on the stack.
+    void ShutdownRestartsShutsDown(Line& line) {
+        Ptr<ToyProtocol> t0 = Toy(line.nodes.Get(0));
+        t0->inHook["shutdown"] = [t0]() {
+            t0->Crash();
+            t0->Start();
+        };
+        t0->inHook["start"] = [t0]() { t0->Shutdown(); };
+        At(1.0, [&]() { t0->Shutdown(); });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(t0->IsDown(), true, "the new life shut down");
+    }
+
+    /// The helper's shutdown asked again by the leaving control: one of the
+    /// two calls takes the interfaces down.
+    void HelperShutdownShutsDown(Line& line) {
+        Ptr<Node> n0 = line.nodes.Get(0);
+        Toy(n0)->inHook["shutdown"] = [n0]() {
+            SwarmLifecycleHelper::Apply(n0, SwarmLifecycleOp::Shutdown);
+        };
+        At(1.0, [&]() { SwarmLifecycleHelper::Apply(n0, SwarmLifecycleOp::Shutdown); });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(Toy(n0)->IsDown(), true, "down");
+        NS_TEST_EXPECT_MSG_EQ(n0->GetObject<Ipv4>()->IsUp(1), false, "with its interface");
+    }
+
+    /// The helper's crash, a start asked in the teardown and cancelled again:
+    /// the node ends down, and so do its interfaces.
+    void HelperStartCancelled(Line& line) {
+        Ptr<Node> n0 = line.nodes.Get(0);
+        const Ipv4Address n2a = Addr(line.nodes.Get(2), 1);
+        std::function<void()> both = [n0]() {
+            SwarmLifecycleHelper::Apply(n0, SwarmLifecycleOp::Start);
+            Toy(n0)->Crash();
+        };
+        OnDrop(Toy(n0), &both);
+        Ptr<Socket> src = Source(n0);
+        At(0.5, [&]() { SendUdp(src, n2a, 100); });
+        At(1.0, [&]() { SwarmLifecycleHelper::Apply(n0, SwarmLifecycleOp::Crash); });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(Toy(n0)->IsDown(), true, "down");
+        NS_TEST_EXPECT_MSG_EQ(n0->GetObject<Ipv4>()->IsUp(1), false, "with its interface");
+    }
+
+    /// The helper's crash, the node restarted as its first interface goes
+    /// down: the crash must not go on to the second one.
+    void InterfaceDownRestarts(Line& line) {
+        Ptr<Node> n1 = line.nodes.Get(1);
+        bool done = false;
+        std::function<void()> restart = [&]() {
+            if (!done) {
+                done = true;
+                SwarmLifecycleHelper::Apply(n1, SwarmLifecycleOp::Start);
+            }
+        };
+        At(0.5, [&]() {
+            n1->GetObject<IslLinkMonitor>()->TraceConnectWithoutContext(
+                "LinkChange",
+                MakeBoundCallback(
+                    +[](std::function<void()>* r, Ipv4Address, bool) { (*r)(); }, &restart));
+        });
+        Toy(n1)->inHook["start"] = [n1]() { Toy(n1)->SendHelloNow(); };
+        At(1.0, [&]() { SwarmLifecycleHelper::Apply(n1, SwarmLifecycleOp::Crash); });
+        const std::vector<std::string>& heard = Toy(line.nodes.Get(0))->controlLog;
+        std::size_t atStart = 0;
+        bool sent = false;
+        At(1.5, [&]() {
+            atStart = heard.size();
+            sent = Toy(n1)->HelloOn(1);
+        });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(Toy(n1)->IsDown(), false, "restarted");
+        NS_TEST_EXPECT_MSG_EQ(atStart, 1u, "the start's hello left once");
+        NS_TEST_EXPECT_MSG_EQ(sent, true, "the first interface has its socket");
+        NS_TEST_EXPECT_MSG_EQ(heard.size(), 2u, "and its hello arrives");
+        Ptr<Ipv4> ipv4 = n1->GetObject<Ipv4>();
+        NS_TEST_EXPECT_MSG_EQ((ipv4->IsUp(1) && ipv4->IsUp(2)), true, "with both interfaces");
+    }
+
+    /// Defer on a full queue, the node restarted by the overflow drop: the
+    /// packet in hand was the old life's.
+    void DeferRestarts(Line& line) {
+        Ptr<ToyProtocol> t0 = Toy(line.nodes.Get(0));
+        const Ipv4Address n2a = Addr(line.nodes.Get(2), 1);
+        t0->GetDeferredQueue()->SetAttribute("MaxPackets", UintegerValue(1));
+        bool done = false;
+        std::function<void()> restart = [&]() {
+            if (!done) {
+                done = true;
+                t0->Crash();
+                t0->Start();
+            }
+        };
+        OnDrop(t0, &restart);
+        Ptr<Socket> src = Source(line.nodes.Get(0));
+        At(0.6, [&]() {
+            SendUdp(src, n2a, 100);
+            SendUdp(src, n2a, 100);
+        });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(done, true, "restarted by the overflow");
+        NS_TEST_EXPECT_MSG_EQ(t0->GetDeferredQueue()->Size(), 0u, "not held by the new life");
+        NS_TEST_EXPECT_MSG_EQ(t0->GetDeferredQueue()->Stats().nodeDown, 1u, "reported lost, once");
+        NS_TEST_EXPECT_MSG_EQ(t0->discoveries, 1u, "a discovery for the first only");
+        ExpectBalanced(t0);
+    }
+
+    /// Requeue, the queue flushed by an overflow drop: so is the rest of the batch.
+    void RequeueFlushed(Line& /*line*/) {
+        Ptr<DeferredPacketQueue> q = CreateObject<DeferredPacketQueue>();
+        q->SetAttribute("MaxPackets", UintegerValue(1));
+        bool done = false;
+        std::function<void()> flush = [&]() {
+            if (!done) {
+                done = true;
+                q->Flush();
+            }
+        };
+        q->TraceConnectWithoutContext("Drop",
+                                      MakeBoundCallback(
+                                          +[](std::function<void()>* r, Ptr<const Packet>,
+                                              const Ipv4Header&, DeferredDropReason) { (*r)(); },
+                                          &flush));
+        std::vector<DeferredPacket> batch(3);
+        for (DeferredPacket& e : batch) {
+            e.packet = Create<Packet>(10);
+        }
+        q->Requeue(std::move(batch));
+        NS_TEST_EXPECT_MSG_EQ(q->Size(), 0u, "nothing held after the flush");
+        NS_TEST_EXPECT_MSG_EQ(q->Stats().overflow, 1u, "the first by the overflow");
+        NS_TEST_EXPECT_MSG_EQ(q->Stats().nodeDown, 2u, "the others with the node");
+    }
+
+    /// The helper's crash on Wi-Fi with frames in the MAC queue, the node
+    /// restarted from the Lifecycle trace (through the helper, or the protocol
+    /// alone): the frames are lost, and the radio is the new life's.
+    void WifiCrashRestarts(bool throughHelper) {
+        NodeContainer nodes;
+        nodes.Create(2);
+        NetDeviceContainer devs = AdhocWifi(nodes, 50.0);
+        SwarmRoutingHelper("ns3::swarmtest::ToyProtocol").Install(nodes);
+        Ipv4AddressHelper a;
+        a.SetBase("10.2.1.0", "255.255.255.0");
+        a.Assign(devs);
+        WifiHelper::AssignStreams(devs, 10);
+        Ptr<Node> n0 = nodes.Get(0);
+        std::function<void()> restart = [&]() {
+            if (!Toy(n0)->IsDown()) {
+                return;
+            }
+            if (throughHelper) {
+                SwarmLifecycleHelper::Apply(n0, SwarmLifecycleOp::Start);
+            } else {
+                Toy(n0)->Start();
+            }
+        };
+        Toy(n0)->TraceConnectWithoutContext(
+            "Lifecycle",
+            MakeBoundCallback(
+                +[](std::function<void()>* r, SwarmNodeState, SwarmLifecycleOp) { (*r)(); },
+                &restart));
+        Ptr<WifiNetDevice> dev = DynamicCast<WifiNetDevice>(devs.Get(0));
+        std::size_t heard = 0;
+        for (int i = 0; i < 5; ++i) {
+            At(1.0, [&]() { Toy(n0)->SendHelloNow(); });
+        }
+        // One of them is on the air by now.
+        At(1.0005, [&]() {
+            SwarmLifecycleHelper::Apply(n0, SwarmLifecycleOp::Crash);
+            heard = Toy(nodes.Get(1))->controlLog.size();
+        });
+        std::size_t stale = 0;
+        At(1.2, [&]() {
+            stale = Toy(nodes.Get(1))->controlLog.size() - heard;
+            heard = Toy(nodes.Get(1))->controlLog.size();
+            Toy(n0)->SendHelloNow();
+        });
+        Simulator::Stop(Seconds(1.4));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(Toy(n0)->IsDown(), false, "restarted");
+        NS_TEST_EXPECT_MSG_EQ(dev->GetPhy()->IsStateOff(), false, "with its radio on");
+        NS_TEST_EXPECT_MSG_EQ(stale, 0u, "no frame of the old life is sent");
+        NS_TEST_EXPECT_MSG_EQ(Toy(nodes.Get(1))->controlLog.size() > heard, true,
+                              "the new life's frames are");
+    }
+    /// The helper's crash, the protocol crashed and restarted by a sink of the
+    /// MAC queue it empties first: the new life is not crashed again.
+    void WifiFlushRestarts(Line& /*line*/) {
+        NodeContainer nodes;
+        nodes.Create(2);
+        NetDeviceContainer devs = AdhocWifi(nodes, 50.0);
+        SwarmRoutingHelper("ns3::swarmtest::ToyProtocol").Install(nodes);
+        Ipv4AddressHelper a;
+        a.SetBase("10.2.1.0", "255.255.255.0");
+        a.Assign(devs);
+        Ptr<Node> n0 = nodes.Get(0);
+        Ptr<WifiNetDevice> dev = DynamicCast<WifiNetDevice>(devs.Get(0));
+        bool done = false;
+        std::function<void()> restart = [&]() {
+            if (!done) {
+                done = true;
+                Toy(n0)->Crash();
+                Toy(n0)->Start();
+            }
+        };
+        At(1.0, [&]() {
+            for (AcIndex ac : {AC_BE_NQOS, AC_BE}) {
+                if (Ptr<Txop> txop = dev->GetMac()->GetTxopFor(ac)) {
+                    txop->GetWifiMacQueue()->TraceConnectWithoutContext(
+                        "Drop", MakeBoundCallback(
+                                    +[](std::function<void()>* r, Ptr<const WifiMpdu>) { (*r)(); },
+                                    &restart));
+                }
+            }
+            for (int i = 0; i < 5; ++i) {
+                Toy(n0)->SendHelloNow();
+            }
+            SwarmLifecycleHelper::Apply(n0, SwarmLifecycleOp::Crash);
+        });
+        Simulator::Stop(Seconds(1.2));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(done, true, "the flush reports its drops");
+        NS_TEST_EXPECT_MSG_EQ(Toy(n0)->IsDown(), false, "the new life goes on");
+        NS_TEST_EXPECT_MSG_EQ(dev->GetPhy()->IsStateOff(), false, "with its radio on");
+        NS_TEST_EXPECT_MSG_EQ(n0->GetObject<Ipv4>()->IsUp(1), true, "and its interface up");
+    }
+    void WifiHelperRestarts(Line& /*line*/) { WifiCrashRestarts(true); }
+    void WifiProtocolRestarts(Line& /*line*/) { WifiCrashRestarts(false); }
+
+    /// The helper's crash, restarted from the Lifecycle trace: the crash must
+    /// not take the interfaces of the new life down.
+    void HelperRestarts(Line& line) {
+        Ptr<Node> n0 = line.nodes.Get(0);
+        std::function<void()> restart = [n0]() {
+            if (Toy(n0)->IsDown()) {
+                SwarmLifecycleHelper::Apply(n0, SwarmLifecycleOp::Start);
+            }
+        };
+        Toy(n0)->TraceConnectWithoutContext(
+            "Lifecycle",
+            MakeBoundCallback(
+                +[](std::function<void()>* r, SwarmNodeState, SwarmLifecycleOp) { (*r)(); },
+                &restart));
+        At(1.0, [&]() { SwarmLifecycleHelper::Apply(n0, SwarmLifecycleOp::Crash); });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(Toy(n0)->IsDown(), false, "restarted");
+        NS_TEST_EXPECT_MSG_EQ(n0->GetObject<Ipv4>()->IsUp(1), true, "with its interface up");
+    }
+};
+
+std::vector<TestCase*> LifecycleReentryTestCase::All() {
+    using T = LifecycleReentryTestCase;
+    return {new T("purge, restart", &T::PurgeRestarts),
+            new T("purge, crash", &T::PurgeCrashes),
+            new T("forward while down", &T::ForwardWhileDown),
+            new T("release, crash", &T::ReleaseCrashes),
+            new T("release, restart", &T::ReleaseRestarts),
+            new T("relay, OnDataReceived", &T::RelayReceived),
+            new T("relay, SelectNextHop", &T::RelaySelect),
+            new T("relay, OnDataForwarded", &T::RelayForwarded),
+            new T("deliver, crash", &T::DeliverCrashes),
+            new T("source, SelectNextHop", &T::SourceSelect),
+            new T("source, OnDataForwarded", &T::SourceForwarded),
+            new T("teardown, start", &T::FlushRestarts),
+            new T("teardown, start then crash", &T::FlushStartThenCrash),
+            new T("start, crash", &T::StartCrashes),
+            new T("shutdown, crash", &T::ShutdownCrashes),
+            new T("shutdown, shutdown", &T::ShutdownShutsDown),
+            new T("broadcast, crash", &T::BroadcastCrashes),
+            new T("beacon, crash", &T::BeaconCrashes),
+            new T("peer announcement, crash", &T::AnnounceCrashes, true),
+            new T("interface up, restart", &T::InterfaceUpRestarts),
+            new T("helper crash, restart", &T::HelperRestarts),
+            new T("shutdown, restart, shutdown", &T::ShutdownRestartsShutsDown),
+            new T("helper shutdown, shutdown", &T::HelperShutdownShutsDown),
+            new T("helper crash, start cancelled", &T::HelperStartCancelled),
+            new T("helper crash, restart at an interface", &T::InterfaceDownRestarts, true),
+            new T("defer, restart", &T::DeferRestarts),
+            new T("requeue, flush", &T::RequeueFlushed),
+            new T("helper crash on Wi-Fi, restart", &T::WifiHelperRestarts),
+            new T("helper crash on Wi-Fi, restart at the queue", &T::WifiFlushRestarts),
+            new T("helper crash on Wi-Fi, protocol restart", &T::WifiProtocolRestarts)};
+}
 
 // --- SwarmRoutingBase
 // -------------------------------------------------------------
@@ -2428,14 +3140,15 @@ private:
 /// OnLinkFailure + OnDataUndelivered sequence, an override replaces it.
 class TxFailureTestCase : public TestCase {
 public:
-    enum class Variant { Default, Overridden, CrashInLinkFailure };
+    enum class Variant { Default, Overridden, CrashInLinkFailure, RestartInLinkFailure };
 
     explicit TxFailureTestCase(Variant v)
         : TestCase(std::string("glue: one OnTxFailure per retry-limit drop, data or control") +
                    (v == Variant::Default      ? ", default"
                     : v == Variant::Overridden ? ", overridden"
-                                               : "; no data hook once OnLinkFailure took the "
-                                                 "node down")),
+                    : v == Variant::CrashInLinkFailure
+                        ? "; no data hook once OnLinkFailure took the node down"
+                        : "; none either once OnLinkFailure restarted it")),
           m_variant(v), m_txOnly(v == Variant::Overridden) {}
 
 private:
@@ -2461,6 +3174,12 @@ private:
         Toy(n1)->routes[n2a] = n2a;
         Toy(n1)->txOnly = m_txOnly;
         Toy(n1)->crashOnLinkFailure = m_variant == Variant::CrashInLinkFailure;
+        if (m_variant == Variant::RestartInLinkFailure) {
+            Toy(n1)->inHook["failure"] = [n1]() {
+                Toy(n1)->Crash();
+                Toy(n1)->Start();
+            };
+        }
 
         std::vector<std::string> rx;
         Ptr<Socket> sink = Sink(n2, &rx);
@@ -2490,6 +3209,15 @@ private:
                 (Toy(n1)->txLog == std::vector<std::string>{"tx data 10.1.1.3", "link"}), true,
                 "hook sequence: " + got);
             NS_TEST_EXPECT_MSG_EQ(Toy(n1)->undelivered.size(), 0u, "no data hook when down");
+            Simulator::Destroy();
+            return;
+        }
+        if (m_variant == Variant::RestartInLinkFailure) {
+            // The data packet was the old life's; the control one is the new life's.
+            NS_TEST_EXPECT_MSG_EQ(
+                (Toy(n1)->txLog ==
+                 std::vector<std::string>{"tx data 10.1.1.3", "link", "tx control", "link"}),
+                true, "hook sequence: " + got);
             Simulator::Destroy();
             return;
         }
@@ -3125,6 +3853,7 @@ std::vector<TestCase*> MakeGlueTestCases() {
             new TxFailureTestCase(TxFailureTestCase::Variant::Default),
             new TxFailureTestCase(TxFailureTestCase::Variant::Overridden),
             new TxFailureTestCase(TxFailureTestCase::Variant::CrashInLinkFailure),
+            new TxFailureTestCase(TxFailureTestCase::Variant::RestartInLinkFailure),
             new WifiLateMonitorTestCase,
             new PeerMapTestCase(true),
             new PeerMapTestCase(false),
@@ -3140,6 +3869,10 @@ std::vector<TestCase*> MakeGlueTestCases() {
             new LifecycleHelperTestCase,
             new LifecycleRadioTestCase,
             new DeterminismTestCase};
+}
+
+std::vector<TestCase*> MakeLifecycleReentryTestCases() {
+    return LifecycleReentryTestCase::All();
 }
 
 }  // namespace ns3::swarmtest

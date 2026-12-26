@@ -25,6 +25,9 @@
 #include "ns3/udp-header.h"
 #include "ns3/udp-socket-factory.h"
 
+#include <algorithm>
+#include <cstddef>
+#include <iterator>
 #include <map>
 #include <string>
 
@@ -500,7 +503,13 @@ Ptr<Ipv4Route> SwarmRoutingBase::RouteOutput(Ptr<Packet> p, const Ipv4Header& he
     if (m_directTo != Ipv4Address() && dst == m_directTo) {
         return DirectRoute(dst, header.GetSource(), m_directHop);  // a UnicastControl
     }
+    // A hook may take the node down: this packet is then lost with it (#381).
+    const uint64_t life = m_life;
     const Ipv4Address next = SelectNextHop(dst, MainAddress(), Ipv4Address(), p);
+    if (m_life != life) {
+        sockerr = Socket::ERROR_NOROUTETOHOST;
+        return nullptr;
+    }
     if (next != Ipv4Address()) {
         if (Ptr<Ipv4Route> route = DirectRoute(dst, next, header.GetSource())) {
             if (p) {
@@ -509,6 +518,10 @@ Ptr<Ipv4Route> SwarmRoutingBase::RouteOutput(Ptr<Packet> p, const Ipv4Header& he
                 p->AddPacketTag(SwarmPrevHopTag(route->GetSource()));
             }
             OnDataForwarded(p, header, next);
+            if (m_life != life) {
+                sockerr = Socket::ERROR_NOROUTETOHOST;
+                return nullptr;
+            }
             return route;
         }
     }
@@ -527,6 +540,9 @@ bool SwarmRoutingBase::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
     if (m_ucb.IsNull() && !ucb.IsNull()) {
         m_ucb = ucb;
     }
+    // A hook may take the node down: this packet is then lost with it, even if
+    // the node is up again by now (#381).
+    const uint64_t life = m_life;
     const Ipv4Address dst = header.GetDestination();
     const int32_t iif = m_ipv4->GetInterfaceForDevice(idev);
     const bool control = IsUdpToPort(p, header, ControlPort());
@@ -536,6 +552,9 @@ bool SwarmRoutingBase::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
     if (m_ipv4->IsDestinationAddress(dst, iif)) {
         if (!control && idev != m_lo && prev != Ipv4Address() && !OnDataReceived(p, header, prev)) {
             return true;
+        }
+        if (m_life != life) {
+            return LostInHook(p, header);
         }
         if (!lcb.IsNull()) {
             lcb(p, header, iif);
@@ -561,9 +580,18 @@ bool SwarmRoutingBase::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
     if (!OnDataReceived(p, header, prev)) {
         return true;
     }
+    if (m_life != life) {
+        return LostInHook(p, header);
+    }
     const Ipv4Address next = SelectNextHop(dst, header.GetSource(), prev, p);
+    if (m_life != life) {
+        return LostInHook(p, header);
+    }
     if (next != Ipv4Address()) {
         OnDataForwarded(p, header, next);
+        if (m_life != life) {
+            return LostInHook(p, header);
+        }
         ForwardData(p, header, next, ucb);
         return true;
     }
@@ -571,8 +599,24 @@ bool SwarmRoutingBase::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
     return true;
 }
 
+bool SwarmRoutingBase::LostInHook(Ptr<const Packet> p, const Ipv4Header& header) {
+    if (IsDown()) {
+        return false;  // ns-3 reports the drop
+    }
+    // The restarted node must not answer for the packet (false makes ns-3 send
+    // an ICMP error), so the loss is reported here.
+    m_queue->LoseNodeDown(p, header);
+    return true;
+}
+
 void SwarmRoutingBase::ForwardData(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address next,
                                    const UnicastForwardCallback& ucb) {
+    if (IsDown()) {
+        // As the control sends, a down node transmits nothing; the packet is
+        // reported as Defer reports one (#381).
+        m_queue->LoseNodeDown(p, header);
+        return;
+    }
     const NextHopRoute hop = ResolveNextHop(next);  // once per forward (#46)
     const int32_t ifIdx = hop.ifIdx;
     Ptr<Ipv4Route> route = DirectRoute(header.GetDestination(), header.GetSource(), hop);
@@ -615,10 +659,14 @@ void SwarmRoutingBase::Defer(Ptr<const Packet> p, const Ipv4Header& header,
     e.ucb = ucb;
     e.ecb = ecb;
     e.holdClass = holdClass;
+    const uint64_t life = m_life;
     m_queue->Enqueue(e);
     if (IsDown()) {
         m_queue->Flush();  // an adapter deferring while down: lost as NodeDown
         return;
+    }
+    if (m_life != life) {
+        return;  // restarted by the drop of another packet: lost already (#381)
     }
     StartDiscovery(header.GetDestination());
 }
@@ -627,23 +675,37 @@ void SwarmRoutingBase::Defer(Ptr<const Packet> p, const Ipv4Header& header,
 
 void SwarmRoutingBase::Shutdown() {
     if (IsDown()) {
+        m_startAfterTeardown = false;  // the last operation asked for wins
         return;
     }
+    if (m_shuttingDown) {
+        return;  // called from DoNodeShutdown's own send
+    }
+    const uint64_t life = m_life;
+    m_shuttingDown = true;
     DoNodeShutdown();  // still up: a leaving control goes out
+    if (m_life != life) {
+        return;  // the hook took the node down itself
+    }
     GoDown(SwarmLifecycleOp::Shutdown);
 }
 
 void SwarmRoutingBase::Crash() {
     if (IsDown()) {
+        m_startAfterTeardown = false;  // the last operation asked for wins
         return;
     }
+    m_tearingDown = true;
     m_state = SwarmNodeState::Down;  // first: nothing the hook sends leaves
     DoNodeCrash();
     GoDown(SwarmLifecycleOp::Crash);
 }
 
 void SwarmRoutingBase::GoDown(SwarmLifecycleOp op) {
+    m_tearingDown = true;
+    m_shuttingDown = false;  // the old life's; a new one may shut down too
     m_state = SwarmNodeState::Down;
+    ++m_life;
     m_timers.CancelAll();
     m_announceEvent.Cancel();
     m_purgeTimer.Cancel();
@@ -651,13 +713,25 @@ void SwarmRoutingBase::GoDown(SwarmLifecycleOp op) {
         m_queue->Flush();
     }
     m_peerRoutes.clear();  // a restarted node learns its peers again (#127)
-    m_lifecycle(m_state, op);
+    m_tearingDown = false;
+    m_lifecycle(SwarmNodeState::Down, op);
+    if (m_startAfterTeardown) {
+        Start();
+    }
 }
 
 void SwarmRoutingBase::Start() {
     if (!IsDown()) {
         return;
     }
+    // Called from the teardown itself (the drop of a held packet, DoNodeCrash):
+    // GoDown starts the node when it is done, or it would tear down the new
+    // life too (#381).
+    m_startAfterTeardown = m_tearingDown;
+    if (m_tearingDown) {
+        return;
+    }
+    const uint64_t life = m_life;
     m_state = SwarmNodeState::Up;
     if (m_purgeTimer.IsRunning()) {
         m_purgeTimer.Cancel();
@@ -670,32 +744,59 @@ void SwarmRoutingBase::Start() {
     if (m_islHelloSuppression) {
         AnnounceLinkStatePeers();  // no hello will teach the protocol these (#4)
     }
-    m_lifecycle(m_state, SwarmLifecycleOp::Start);
+    if (m_life == life) {  // else a hook took the node down again, and said so
+        m_lifecycle(SwarmNodeState::Up, SwarmLifecycleOp::Start);
+    }
 }
 
 void SwarmRoutingBase::PurgeTick() {
+    const uint64_t life = m_life;
     m_queue->Purge();
-    m_purgeTimer.Schedule(m_purgeInterval);
+    if (m_life == life) {  // else a drop took the node down; Start arms the timer (#381)
+        m_purgeTimer.Schedule(m_purgeInterval);
+    }
 }
 
 void SwarmRoutingBase::ReleaseDeferred(Ipv4Address dst) {
     std::vector<DeferredPacket> back;
-    for (DeferredPacket& e : m_queue->Release(dst)) {
+    std::vector<DeferredPacket> held = m_queue->Release(dst);
+    const uint64_t life = m_life;
+    std::size_t i = 0;
+    for (; i < held.size(); ++i) {
+        const DeferredPacket& e = held[i];
         SwarmPrevHopTag tag;
         Ipv4Address prev;
         if (e.packet->PeekPacketTag(tag) && !IsMyAddress(tag.Get())) {
             prev = tag.Get();
         }
         const Ipv4Address next = SelectNextHop(dst, e.header.GetSource(), prev, e.packet);
+        if (m_life != life) {
+            break;
+        }
         if (next == Ipv4Address()) {
-            back.push_back(std::move(e));  // keeps its first enqueue time
+            back.push_back(std::move(held[i]));  // keeps its first enqueue time
             continue;
+        }
+        OnDataForwarded(e.packet, e.header, next);
+        if (m_life != life) {
+            break;
         }
         if (!e.ucb.IsNull() && InterfaceTowards(next) >= 0) {
             m_queue->NoteForwarded(e);  // only what ForwardData will send
         }
-        OnDataForwarded(e.packet, e.header, next);
         ForwardData(e.packet, e.header, next, e.ucb);
+        if (m_life != life) {
+            ++i;  // this one left
+            break;
+        }
+    }
+    if (m_life != life) {
+        // The node went down with these in hand (#381): lost as what the queue
+        // held was, and not the new life's if it is up again.
+        std::move(held.begin() + static_cast<std::ptrdiff_t>(i), held.end(),
+                  std::back_inserter(back));
+        m_queue->LoseNodeDown(back);
+        return;
     }
     if (!back.empty()) {
         m_queue->Requeue(std::move(back));  // once, in order (#46)
@@ -710,9 +811,20 @@ void SwarmRoutingBase::DiscardDeferred(Ipv4Address dst) {
 
 void SwarmRoutingBase::NotifyInterfaceUp(uint32_t interface) {
     m_portsStale = true;
+    CloseGoingDown(interface);  // up again before NotifyInterfaceDown closed them (#381)
     Ptr<Ipv4L3Protocol> l3 = m_ipv4->GetObject<Ipv4L3Protocol>();
+    const uint64_t life = m_life;
     if (Ptr<IslLinkMonitor> isl = NodeOf()->GetObject<IslLinkMonitor>()) {
         isl->NotifyInterface(interface, true);
+    }
+    // OnLinkUp may have taken the interface down with the node, or up again
+    // with its sockets (#381).
+    if (m_life != life &&
+        (!l3->IsUp(interface) ||
+         std::any_of(m_sockets.begin(), m_sockets.end(), [interface](const BoundSocket& b) {
+             return b.ifIndex == static_cast<int32_t>(interface);
+         }))) {
+        return;
     }
     if (l3->GetNAddresses(interface) == 0) {
         return;
@@ -735,8 +847,16 @@ void SwarmRoutingBase::NotifyInterfaceUp(uint32_t interface) {
 }
 
 void SwarmRoutingBase::NotifyInterfaceDown(uint32_t interface) {
+    m_goingDown.insert(interface);
     if (Ptr<IslLinkMonitor> isl = NodeOf()->GetObject<IslLinkMonitor>()) {
         isl->NotifyInterface(interface, false);
+    }
+    CloseGoingDown(interface);
+}
+
+void SwarmRoutingBase::CloseGoingDown(uint32_t interface) {
+    if (m_goingDown.erase(interface) == 0) {
+        return;
     }
     for (auto* m : {&m_sockets, &m_bcastSockets}) {
         for (auto it = m->begin(); it != m->end();) {
@@ -758,8 +878,13 @@ void SwarmRoutingBase::BroadcastControl(Ptr<Packet> p) {
     if (IsDown()) {
         return;
     }
-    for (const auto& kv : m_sockets) {
-        kv.socket->SendTo(p->Copy(), 0, InetSocketAddress(kv.iface.GetBroadcast(), ControlPort()));
+    // By index, holding the socket: a trace sink of this very send may crash
+    // the node, which closes the sockets walked here (#381).
+    const uint64_t life = m_life;
+    for (std::size_t i = 0; i < m_sockets.size() && m_life == life; ++i) {
+        const Ptr<Socket> socket = m_sockets[i].socket;
+        socket->SendTo(p->Copy(), 0,
+                       InetSocketAddress(m_sockets[i].iface.GetBroadcast(), ControlPort()));
     }
 }
 
@@ -769,7 +894,8 @@ bool SwarmRoutingBase::BroadcastControlOn(Ptr<Packet> p, uint32_t interface) {
     }
     for (const auto& kv : m_sockets) {
         if (kv.ifIndex == static_cast<int32_t>(interface)) {
-            kv.socket->SendTo(p, 0, InetSocketAddress(kv.iface.GetBroadcast(), ControlPort()));
+            const Ptr<Socket> socket = kv.socket;  // the send may close it (#381)
+            socket->SendTo(p, 0, InetSocketAddress(kv.iface.GetBroadcast(), ControlPort()));
             return true;
         }
     }
@@ -781,11 +907,14 @@ uint32_t SwarmRoutingBase::BroadcastBeacon(Ptr<Packet> p) {
         return 0;
     }
     uint32_t sent = 0;
-    for (const auto& kv : m_sockets) {
-        if (BeaconSuppressed(static_cast<uint32_t>(kv.ifIndex))) {
+    const uint64_t life = m_life;  // as BroadcastControl (#381)
+    for (std::size_t i = 0; i < m_sockets.size() && m_life == life; ++i) {
+        if (BeaconSuppressed(static_cast<uint32_t>(m_sockets[i].ifIndex))) {
             continue;
         }
-        kv.socket->SendTo(p->Copy(), 0, InetSocketAddress(kv.iface.GetBroadcast(), ControlPort()));
+        const Ptr<Socket> socket = m_sockets[i].socket;
+        socket->SendTo(p->Copy(), 0,
+                       InetSocketAddress(m_sockets[i].iface.GetBroadcast(), ControlPort()));
         ++sent;
     }
     return sent;
@@ -857,9 +986,10 @@ void SwarmRoutingBase::AnnounceLinkStatePeers() {
         return;
     }
     // Interface order (the socket list's), so the announcements are
-    // deterministic (org rule 5).
-    for (const auto& kv : m_sockets) {
-        const auto iface = static_cast<uint32_t>(kv.ifIndex);
+    // deterministic (org rule 5). OnLinkUp may take the node down (#381).
+    const uint64_t life = m_life;
+    for (std::size_t i = 0; i < m_sockets.size() && m_life == life; ++i) {
+        const auto iface = static_cast<uint32_t>(m_sockets[i].ifIndex);
         if (isl->IsAuthoritative(iface)) {
             OnLinkUp(isl->PeerOnInterface(iface));
         }
@@ -876,8 +1006,9 @@ void SwarmRoutingBase::UnicastControl(Ptr<Packet> p, Ipv4Address neighbor) {
     for (const auto& kv : m_sockets) {
         if (kv.ifIndex == hop.ifIdx) {
             m_directTo = hop.gateway;
-            m_directHop = hop;  // the route resolved here, not resolved again
-            kv.socket->SendTo(p, 0, InetSocketAddress(hop.gateway, ControlPort()));
+            m_directHop = hop;                     // the route resolved here, not resolved again
+            const Ptr<Socket> socket = kv.socket;  // the send may close it (#381)
+            socket->SendTo(p, 0, InetSocketAddress(hop.gateway, ControlPort()));
             m_directTo = Ipv4Address();
             return;
         }
@@ -933,13 +1064,15 @@ void SwarmRoutingBase::WifiTxFailure(Ipv4Address neighbor, Mac48Address mac,
 
 void SwarmRoutingBase::OnTxFailure(Ipv4Address neighbor, Mac48Address /*mac*/, Ptr<const Packet> p,
                                    const Ipv4Header* header, bool /*control*/) {
+    const uint64_t life = m_life;
     // The order the two hooks always had: the link first, then the data.
     if (neighbor != Ipv4Address()) {
         OnLinkFailure(neighbor);
     }
     // OnLinkFailure may have taken the node down: then no data hook, as when
-    // the two hooks came from two traces, each checking the state (#43).
-    if (p && header && !IsDown()) {
+    // the two hooks came from two traces, each checking the state (#43); nor
+    // when it is up again, for the packet was the old life's (#381).
+    if (p && header && !IsDown() && m_life == life) {
         SwarmPrevHopTag tag;
         const Ipv4Address prev =
             p->PeekPacketTag(tag) && IsMyAddress(tag.Get()) ? tag.GetFrom() : Ipv4Address();

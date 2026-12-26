@@ -62,6 +62,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -139,6 +140,8 @@ public:
     void Crash();
     /// Brings a down node back: routing is accepted again, the purge timer
     /// restarts, then DoNodeStart re-initialises the protocol. A no-op when up.
+    /// Called while the node is still being taken down (from the error callback
+    /// of a held packet, or DoNodeCrash), it takes effect once that is done.
     void Start();
     SwarmNodeState GetNodeState() const { return m_state; }
     bool IsDown() const { return m_state == SwarmNodeState::Down; }
@@ -338,7 +341,11 @@ protected:
     /// "Control packets go one hop" above): it is not relayed beyond the
     /// next hop it resolves to.
     void UnicastControl(Ptr<Packet> p, Ipv4Address neighbor);
-    /// Forwards a data packet to `next` (stamps SwarmPrevHopTag).
+    /// Forwards a data packet to `next` (stamps SwarmPrevHopTag). While the
+    /// node is down nothing is sent: the packet is lost, and reported once by
+    /// the deferred queue's Drop trace and counts (NodeDown), as Defer does.
+    /// The base owns the packet from here on: the caller, which gets no error
+    /// callback, must not report it again.
     void ForwardData(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address next,
                      const UnicastForwardCallback& ucb);
     /// Sends data packet `p` (from OnDataUndelivered) to neighbour `next`,
@@ -348,7 +355,8 @@ protected:
     bool ResendData(Ptr<const Packet> p, const Ipv4Header& header, Ipv4Address next);
     /// Sends every held packet to `dst` that now has a next hop (accounted
     /// with DeferredPacketQueue::NoteForwarded); the rest go back to the
-    /// queue, keeping their first enqueue time and hold class.
+    /// queue, keeping their first enqueue time and hold class. When a hook
+    /// takes the node down meanwhile, those not yet sent are lost (NodeDown).
     void ReleaseDeferred(Ipv4Address dst);
     /// Drops every held packet to `dst` (a core's DiscardPending).
     void DiscardDeferred(Ipv4Address dst);
@@ -465,6 +473,8 @@ protected:
     NextHopRoute ResolveNextHop(Ipv4Address next) const;
 
 private:
+    /// Tells by m_life whether a sink it woke has restarted the node (#381).
+    friend class SwarmLifecycleHelper;
     Ptr<Node> NodeOf() const;
     Ptr<Ipv4Route> LoopbackRoute(const Ipv4Header& header, Ptr<NetDevice> oif) const;
     Ptr<Ipv4Route> DirectRoute(Ipv4Address dst, Ipv4Address next, Ipv4Address src) const;
@@ -473,6 +483,11 @@ private:
     void RefreshPorts() const;
     int32_t InterfaceTowards(Ipv4Address next) const;
     void PurgeTick();
+    /// Closes the sockets of an interface in m_goingDown, once.
+    void CloseGoingDown(uint32_t interface);
+    /// RouteInput's result for a packet whose node went down in a hook; reports
+    /// the loss when ns-3 will not (#381).
+    bool LostInHook(Ptr<const Packet> p, const Ipv4Header& header);
     void RecvSocket(Ptr<Socket> socket);
     void WifiTxFailure(Ipv4Address neighbor, Mac48Address mac, Ptr<const Packet> datagram);
     void IslLinkChanged(Ipv4Address peer, bool up);
@@ -542,6 +557,16 @@ private:
     /// from RouteInput so ResendData can send outside it.
     UnicastForwardCallback m_ucb;
     SwarmNodeState m_state = SwarmNodeState::Up;
+    /// How often the node went down. Work that calls out (a hook, an error
+    /// callback, a send) compares it afterwards: moved, and the work belongs
+    /// to a life that has ended, whether or not the node is up again (#381).
+    uint64_t m_life = 0;
+    /// Interfaces whose sockets NotifyInterfaceDown still has to close: a sink
+    /// of the link change may bring one up again first, with new sockets.
+    std::set<uint32_t> m_goingDown;
+    bool m_shuttingDown = false;        ///< in DoNodeShutdown
+    bool m_tearingDown = false;         ///< in Crash or GoDown, up to the Lifecycle trace
+    bool m_startAfterTeardown = false;  ///< Start was called meanwhile
     /// IslHelloSuppression (#4), and the time-0 announcement it schedules.
     bool m_islHelloSuppression = false;
     EventId m_announceEvent;

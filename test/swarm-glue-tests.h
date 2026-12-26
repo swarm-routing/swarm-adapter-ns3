@@ -14,6 +14,10 @@ namespace ns3::swarmtest {
 /// One new TestCase per piece of glue; the suite takes ownership.
 std::vector<TestCase*> MakeGlueTestCases();
 
+/// The node taken down or restarted inside a callback of the base (#381), one
+/// TestCase per place.
+std::vector<TestCase*> MakeLifecycleReentryTestCases();
+
 }  // namespace ns3::swarmtest
 
 #endif  // SWARM_GLUE_TESTS_H
