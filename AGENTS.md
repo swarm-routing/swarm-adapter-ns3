@@ -123,7 +123,7 @@ standard of the ns-3 release it supports**, ns-3's own
 C++17 for 3.40, C++20 for 3.41–3.45, C++23 from 3.46), so C++23 today: its
 `cxx_std_23` on `swarm::core` reaches every module that links
 `${libswarm-core}`. The `cxx-standard` job of `ci.yml` fails when the locked
-release's `core/` is below the `ns3-dev` image's minimum
+swarm-core release's `core/` is below the `ns3-dev` image's minimum
 (`python3 -I tools/checks/check-cxx-standard.py --self-test`; in the image:
 `python3 -I tools/checks/check-cxx-standard.py --ns3 /opt/ns-3 <swarm-core>/core/CMakeLists.txt`).
 Licence headers: `make headers` (the Go gate CI runs, through `swarm-routing/.github` `tools/checks/check-headers.sh`: docker, or go).
