@@ -31,21 +31,6 @@ Ptr<SwarmRoutingBase> SwarmProtocolOf(Ptr<Node> node) {
     return ipv4 ? DynamicCast<SwarmRoutingBase>(ipv4->GetRoutingProtocol()) : nullptr;
 }
 
-/// Interface 0 is the loopback; every other one is routed.
-void SetInterfaces(Ptr<Node> node, bool up) {
-    Ptr<Ipv4> ipv4 = node->GetObject<Ipv4>();
-    if (!ipv4) {
-        return;
-    }
-    for (uint32_t i = 1; i < ipv4->GetNInterfaces(); ++i) {
-        if (up && !ipv4->IsUp(i)) {
-            ipv4->SetUp(i);
-        } else if (!up && ipv4->IsUp(i)) {
-            ipv4->SetDown(i);
-        }
-    }
-}
-
 /// How long a shutdown's radio stays on for the leaving control (#288).
 Time ShutdownRadioGrace() {
     return MilliSeconds(100);
@@ -63,8 +48,28 @@ uint64_t NextGeneration(Ptr<Node> node) {
     return ++Generations()[node->GetId()];
 }
 
+uint64_t CurrentGeneration(Ptr<Node> node) {
+    return Generations()[node->GetId()];
+}
+
 bool IsCurrent(Ptr<Node> node, uint64_t generation) {
-    return Generations()[node->GetId()] == generation;
+    return CurrentGeneration(node) == generation;
+}
+
+/// Interface 0 is the loopback; every other one is routed. Stops when a
+/// callback applied a later operation to the node, which has then set them all.
+void SetInterfaces(Ptr<Node> node, bool up, uint64_t generation) {
+    Ptr<Ipv4> ipv4 = node->GetObject<Ipv4>();
+    if (!ipv4) {
+        return;
+    }
+    for (uint32_t i = 1; i < ipv4->GetNInterfaces() && IsCurrent(node, generation); ++i) {
+        if (up && !ipv4->IsUp(i)) {
+            ipv4->SetUp(i);
+        } else if (!up && ipv4->IsUp(i)) {
+            ipv4->SetDown(i);
+        }
+    }
 }
 
 /// One radio off. A sleeping radio wakes first (ns-3 switches only an awake
@@ -141,38 +146,49 @@ bool SwarmLifecycleHelper::ParseOp(const std::string& name, SwarmLifecycleOp& op
 void SwarmLifecycleHelper::Apply(Ptr<Node> node, SwarmLifecycleOp op) {
     NS_LOG_FUNCTION(node->GetId() << static_cast<int>(op));
     Ptr<SwarmRoutingBase> protocol = SwarmProtocolOf(node);
-    const uint64_t generation = NextGeneration(node);
+    uint64_t generation = NextGeneration(node);
     // A callback of the protocol's teardown may have restarted the node: the
-    // interfaces and radios are then the new life's (#381).
-    const auto restarted = [&]() {
-        return !IsCurrent(node, generation) || (protocol && !protocol->IsDown());
-    };
+    // interfaces and radios are then the new life's (#381). The protocol's
+    // state decides, not the generation: an operation asked in the callback
+    // may have been ignored or cancelled, and this one then still has to
+    // finish the teardown.
+    const auto up = [&]() { return protocol && !protocol->IsDown(); };
     switch (op) {
     case SwarmLifecycleOp::Shutdown:
         if (protocol) {
             protocol->Shutdown();  // the leaving control goes out before the interfaces go
         }
-        if (restarted()) {
+        if (up()) {
             break;
         }
-        SetInterfaces(node, false);
+        generation = CurrentGeneration(node);
+        SetInterfaces(node, false, generation);
         // The leaving control is queued in the MAC: the radio stays on to send it.
         Simulator::Schedule(ShutdownRadioGrace(), &RadiosOffAfterShutdown, node, generation);
         break;
     case SwarmLifecycleOp::Crash:
+        // The radios first: what the MAC had queued or on the air is lost, also
+        // when a callback restarts the node.
+        SetRadios(node, false, true, generation);
         if (protocol) {
             protocol->Crash();
         }
-        if (restarted()) {
+        if (up()) {
+            // Also after a restart of the protocol alone; a new generation, so
+            // that no switch-off still pending follows.
+            SetRadios(node, true, false, NextGeneration(node));
             break;
         }
-        SetInterfaces(node, false);
-        SetRadios(node, false, true, generation);
+        generation = CurrentGeneration(node);
+        SetInterfaces(node, false, generation);
+        if (IsCurrent(node, generation)) {
+            SetRadios(node, false, true, generation);
+        }
         break;
     case SwarmLifecycleOp::Start:
         SetRadios(node, true, false, generation);
-        SetInterfaces(node, true);  // then: the protocol's sockets come back with them
-        if (protocol) {
+        SetInterfaces(node, true, generation);  // then: the protocol's sockets come back with them
+        if (protocol && IsCurrent(node, generation)) {
             protocol->Start();
         }
         break;

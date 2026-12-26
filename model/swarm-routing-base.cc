@@ -659,10 +659,14 @@ void SwarmRoutingBase::Defer(Ptr<const Packet> p, const Ipv4Header& header,
     e.ucb = ucb;
     e.ecb = ecb;
     e.holdClass = holdClass;
+    const uint64_t life = m_life;
     m_queue->Enqueue(e);
     if (IsDown()) {
         m_queue->Flush();  // an adapter deferring while down: lost as NodeDown
         return;
+    }
+    if (m_life != life) {
+        return;  // restarted by the drop of another packet: lost already (#381)
     }
     StartDiscovery(header.GetDestination());
 }
@@ -680,7 +684,6 @@ void SwarmRoutingBase::Shutdown() {
     const uint64_t life = m_life;
     m_shuttingDown = true;
     DoNodeShutdown();  // still up: a leaving control goes out
-    m_shuttingDown = false;
     if (m_life != life) {
         return;  // the hook took the node down itself
     }
@@ -700,6 +703,7 @@ void SwarmRoutingBase::Crash() {
 
 void SwarmRoutingBase::GoDown(SwarmLifecycleOp op) {
     m_tearingDown = true;
+    m_shuttingDown = false;  // the old life's; a new one may shut down too
     m_state = SwarmNodeState::Down;
     ++m_life;
     m_timers.CancelAll();

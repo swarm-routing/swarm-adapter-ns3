@@ -166,8 +166,9 @@ private:
     void LoseNodeDown(const std::vector<DeferredPacket>& entries);
     void LoseNodeDown(Ptr<const Packet> p, const Ipv4Header& header);
     void Drop(const DeferredPacket& e, DeferredDropReason reason);
-    /// Enqueue without the purge.
-    void Admit(DeferredPacket entry);
+    /// Enqueue without the purge. `life`: m_flushes when the caller began; a
+    /// Flush since then takes the entry with it (NodeDown).
+    void Admit(DeferredPacket entry, uint64_t life);
     /// Removes and returns the entries matching `pred`, in order; the rest
     /// keep theirs. Moves, never copies; returns at once when none match.
     template <typename Pred> std::vector<DeferredPacket> Extract(Pred pred);
@@ -180,6 +181,7 @@ private:
     }
 
     std::deque<DeferredPacket> m_queue;
+    uint64_t m_flushes = 0;  ///< how often Flush ran (#381)
     uint32_t m_maxPackets;
     Time m_maxAge;
     bool m_rearm;                                        ///< RearmOnEnqueue
