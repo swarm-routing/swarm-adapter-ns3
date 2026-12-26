@@ -23,6 +23,11 @@
 // switches them on (ResumeFromOff) before the interfaces come up. A device
 // that is not a WifiNetDevice keeps its radio on, as before.
 //
+// A radio that is sending goes off when that frame ends (#384): the frame on
+// the air completes, at most one per radio. The protocol and the interfaces
+// are down from the operation's own instant, and a sending radio receives
+// nothing. A start before the frame ends leaves the radio on.
+//
 //   SwarmLifecycleHelper life;
 //   life.Schedule(Seconds(20), nodes.Get(3), SwarmLifecycleOp::Crash);
 //   life.Schedule(Seconds(40), nodes.Get(3), SwarmLifecycleOp::Start);

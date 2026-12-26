@@ -73,13 +73,16 @@ void SetInterfaces(Ptr<Node> node, bool up, uint64_t generation) {
 }
 
 /// One radio off. A sleeping radio wakes first (ns-3 switches only an awake
-/// radio off); one switching channel goes off when the switch ends, unless a
-/// later lifecycle operation came first.
+/// radio off); one switching channel goes off when the switch ends, and one
+/// that is sending when its frame ends, unless a later lifecycle operation
+/// came first. Within a frame without acknowledgment (a broadcast) ns-3 up to
+/// 3.49 aborts: NS3-007, swarm-routing/sim-tools#481. The event runs after the
+/// frame exchange's own at that time, which was scheduled first (#384).
 void RadioOff(Ptr<Node> node, Ptr<WifiPhy> phy, uint64_t generation) {
     if (!IsCurrent(node, generation) || phy->IsStateOff()) {
         return;
     }
-    if (phy->IsStateSwitching()) {
+    if (phy->IsStateSwitching() || phy->IsStateTx()) {
         Simulator::Schedule(phy->GetDelayUntilIdle(), &RadioOff, node, phy, generation);
         return;
     }

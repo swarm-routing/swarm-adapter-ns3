@@ -42,7 +42,10 @@ its neighbours see a lost link (the retry limit, `WifiLinkMonitor`'s
 `LinkFailure`, `OnDataUndelivered`, a stock protocol's link-layer feedback);
 a shutdown turns them off 100 ms after the latest lifecycle operation on the
 node, so its leaving control goes out; a start turns them on before the
-interfaces come up. Before #288 the radio stayed on and kept acknowledging,
+interfaces come up. A radio that is sending goes off when that frame ends, so
+the frame on the air completes (#384; ns-3 aborts otherwise,
+[NS3-007](https://github.com/swarm-routing/sim-tools/blob/main/docs/ns3-rcapa/ns3-rcapa-wifi-off-mid-tx.md)).
+Before #288 the radio stayed on and kept acknowledging,
 so crash results on Wi-Fi from an earlier release differ: compare crash
 scenarios only within one release.
 

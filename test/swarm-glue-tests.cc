@@ -3080,6 +3080,133 @@ private:
     }
 };
 
+/// The helper switches a radio off while it sends (#384): the frame on the air
+/// completes, then the radio is off; the node is down from the operation's own
+/// instant. ns-3 aborts when it is switched off within a frame without
+/// acknowledgment (NS3-007).
+class LifecycleMidFrameTestCase : public TestCase {
+public:
+    enum class Variant { Crash, Shutdown, Restart, RestartUnicast, RestartUnicastNoAck };
+
+    explicit LifecycleMidFrameTestCase(Variant v)
+        : TestCase(std::string("glue: a radio switched off within a frame: ") +
+                   (v == Variant::Crash            ? "crash"
+                    : v == Variant::Shutdown       ? "shutdown's grace ends"
+                    : v == Variant::Restart        ? "crash and start"
+                    : v == Variant::RestartUnicast ? "crash and start, unicast"
+                                                   : "crash and start, unicast unanswered")),
+          m_variant(v) {}
+
+private:
+    Variant m_variant;
+
+    static constexpr uint16_t kEtherType = 0x88b5;  // local experimental: no handler
+
+    static void At(Time when, std::function<void()> run) {
+        Simulator::Schedule(when - Simulator::Now(), [run = std::move(run)]() { run(); });
+    }
+
+    void DoRun() override {
+        SwarmCoreSeed(1);
+        NodeContainer nodes;
+        nodes.Create(2);
+        NetDeviceContainer devs = AdhocWifi(nodes, 50.0);
+        SwarmRoutingHelper("ns3::swarmtest::ToyProtocol").Install(nodes);
+        Ipv4AddressHelper a;
+        a.SetBase("10.2.1.0", "255.255.255.0");
+        a.Assign(devs);
+        WifiHelper::AssignStreams(devs, 10);
+        Ptr<Node> n0 = nodes.Get(0);
+        Ptr<NetDevice> d0 = devs.Get(0);
+        Ptr<NetDevice> d1 = devs.Get(1);
+        Ptr<WifiPhy> phy = DynamicCast<WifiNetDevice>(d0)->GetPhy();
+        const bool unicast =
+            m_variant == Variant::RestartUnicast || m_variant == Variant::RestartUnicastNoAck;
+        const bool restart = unicast || m_variant == Variant::Restart;
+
+        uint32_t sent = 0;   // frames n0 put on the air
+        uint32_t heard = 0;  // data frames n1's MAC handed up
+        std::function<void()> begin = [&]() {
+            // Within the first frame: the operation, and a start after it.
+            if (++sent != 1) {
+                return;
+            }
+            const Time now = Simulator::Now();
+            if (m_variant != Variant::Shutdown) {
+                At(now + MicroSeconds(50), [&]() {
+                    NS_TEST_EXPECT_MSG_EQ(phy->IsStateTx(), true, "within the frame");
+                    SwarmLifecycleHelper::Apply(n0, SwarmLifecycleOp::Crash);
+                    NS_TEST_EXPECT_MSG_EQ(Toy(n0)->IsDown(), true, "the protocol is down now");
+                    NS_TEST_EXPECT_MSG_EQ(n0->GetObject<Ipv4>()->IsUp(1), false,
+                                          "and so is the interface");
+                });
+            }
+            if (restart) {
+                At(now + MicroSeconds(100), [&]() {
+                    NS_TEST_EXPECT_MSG_EQ(phy->IsStateTx(), true, "still within the frame");
+                    SwarmLifecycleHelper::Apply(n0, SwarmLifecycleOp::Start);
+                });
+            }
+        };
+        phy->TraceConnectWithoutContext(
+            "PhyTxBegin",
+            MakeBoundCallback(
+                +[](std::function<void()>* r, Ptr<const Packet>, double) { (*r)(); }, &begin));
+        DynamicCast<WifiNetDevice>(d1)->GetMac()->TraceConnectWithoutContext(
+            "MacRx", MakeBoundCallback(+[](uint32_t* n, Ptr<const Packet>) { ++*n; }, &heard));
+
+        if (m_variant == Variant::Shutdown) {
+            At(Seconds(1.0),
+               [&]() { SwarmLifecycleHelper::Apply(n0, SwarmLifecycleOp::Shutdown); });
+        }
+        if (m_variant == Variant::RestartUnicastNoAck) {
+            At(Seconds(1.0), [&]() { DynamicCast<WifiNetDevice>(d1)->GetPhy()->SetOffMode(); });
+            At(Seconds(1.3), [&]() { DynamicCast<WifiNetDevice>(d1)->GetPhy()->ResumeFromOff(); });
+        }
+        At(Seconds(1.05), [&]() { sent = heard = 0; });  // the shutdown's leaving hello
+        // 1.1 s is the end of the shutdown's grace.
+        At(Seconds(1.1) - MicroSeconds(150), [&]() {
+            d0->Send(Create<Packet>(1400), unicast ? d1->GetAddress() : d0->GetBroadcast(),
+                     kEtherType);
+        });
+        At(Seconds(1.1), [&]() {
+            NS_TEST_EXPECT_MSG_EQ(phy->IsStateTx(), true, "within the frame at the grace's end");
+        });
+        uint32_t sentThen = 0;
+        uint32_t heardThen = 0;
+        At(Seconds(1.11), [&]() {
+            NS_TEST_EXPECT_MSG_EQ(phy->IsStateOff(), !restart, "the radio after the frame");
+            sentThen = sent;
+            heardThen = heard;
+            // To a node that is off: no acknowledgment comes back.
+            d1->Send(Create<Packet>(100), d0->GetAddress(), kEtherType);
+        });
+        uint32_t sentBeforeStart = 0;
+        At(Seconds(1.4), [&]() {
+            sentBeforeStart = sent;
+            if (!restart) {
+                SwarmLifecycleHelper::Apply(n0, SwarmLifecycleOp::Start);
+            }
+        });
+        At(Seconds(1.5), [&]() { Toy(n0)->SendHelloNow(); });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+
+        if (m_variant != Variant::RestartUnicastNoAck) {
+            NS_TEST_EXPECT_MSG_EQ(heardThen, 1u, "the frame on the air arrived");
+        }
+        if (!restart) {
+            NS_TEST_EXPECT_MSG_EQ(sentThen, 1u, "nothing after it");
+            NS_TEST_EXPECT_MSG_EQ(sentBeforeStart, 1u, "no acknowledgment either");
+        }
+        NS_TEST_EXPECT_MSG_EQ(Toy(n0)->IsDown(), false, "up again");
+        NS_TEST_EXPECT_MSG_EQ(phy->IsStateOff(), false, "with its radio");
+        NS_TEST_EXPECT_MSG_EQ(Toy(nodes.Get(1))->controlLog.size(),
+                              m_variant == Variant::Shutdown ? 2u : 1u, "its hello arrives");
+        Simulator::Destroy();
+    }
+};
+
 /// OnTxFailure (#128): one call per retry-limit drop, for a data frame with
 /// its datagram and for a control frame without; the default keeps the
 /// OnLinkFailure + OnDataUndelivered sequence, an override replaces it.
@@ -3813,6 +3940,11 @@ std::vector<TestCase*> MakeGlueTestCases() {
             new LifecycleTestCase,
             new LifecycleHelperTestCase,
             new LifecycleRadioTestCase,
+            new LifecycleMidFrameTestCase(LifecycleMidFrameTestCase::Variant::Crash),
+            new LifecycleMidFrameTestCase(LifecycleMidFrameTestCase::Variant::Shutdown),
+            new LifecycleMidFrameTestCase(LifecycleMidFrameTestCase::Variant::Restart),
+            new LifecycleMidFrameTestCase(LifecycleMidFrameTestCase::Variant::RestartUnicast),
+            new LifecycleMidFrameTestCase(LifecycleMidFrameTestCase::Variant::RestartUnicastNoAck),
             new DeterminismTestCase};
 }
 
