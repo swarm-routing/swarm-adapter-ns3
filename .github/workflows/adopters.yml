@@ -1,0 +1,49 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: GPL-2.0-only
+name: adopters
+
+# Which protocol uses which swarm-core piece? A protocol adopts or drops one in
+# its own repository, so weekly, and on demand, this compares the table of
+# docs/adopters.md with the protocols' main branches
+# (tools/checks/adopters.py, #161) and keeps one issue here,
+# `[adopters] N change(s)`: opened when they differ, updated in place, closed
+# once `make adopters` is merged. The protocols' code is read, never run. The
+# script's self-test runs in ci.yml's python-quality.
+on:
+  schedule:
+    - cron: '29 5 * * 3'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: 'Print the changes; write no issue'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adopters
+  cancel-in-progress: false
+
+jobs:
+  adopters:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write # the one [adopters] issue of this repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main # a re-run or a dispatch from a branch must not judge an old table
+          persist-credentials: false
+      - name: Compare the table with the protocols
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          set -o pipefail
+          args=(check)
+          [ "$DRY_RUN" = true ] || args+=(--issue)
+          python3 -I tools/checks/adopters.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

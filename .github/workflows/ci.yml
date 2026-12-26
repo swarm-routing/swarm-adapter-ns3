@@ -54,8 +54,7 @@ jobs:
   python-quality:
     # ruff (org ruff.toml) + the tools/ scripts' self-tests under coverage,
     # report-only; keeps the `python-coverage` artifact the `ci` scan imports,
-    # so SonarQube Cloud measures check-api-surface.py and check-cxx-standard.py
-    # by their self-tests (swarm-routing/.github#425).
+    # so SonarQube Cloud measures the tools/checks/ scripts by their self-tests (swarm-routing/.github#425).
     uses: swarm-routing/.github/.github/workflows/reusable-python-ci.yml@82837f289c22324a05ad818dc51d396b59f4de7d # main@2026-12-26
     with:
       paths: tools

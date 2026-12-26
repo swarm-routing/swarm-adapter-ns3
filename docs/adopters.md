@@ -5,36 +5,58 @@ swarm-core holds only what two or more protocols share (golden rule 11 in
 so a piece with fewer than two users is visible before v1.0.0 freezes the API
 ([api-policy.md](api-policy.md), #83).
 
-**As of 2026-11-15**, read from each protocol repository's `main` (`core/` and
-`ns3/`; tests and benchmarks not counted). AntHocNet is being ported onto
-swarm-core step by step (swarm-routing/AntHocNet#1019, #14): a step name (S4,
-S5, …) marks a piece it adopts in that step; until then it keeps its own copy.
-Update this table in the PR that changes a piece's users. The `core/` paths
-below are swarm-routing/swarm-core's since #231 (the primitives' home); this
-module passes them on to every module that links `${libswarm-core}`.
+The table is **generated** from each protocol repository's `main` by
+[`tools/checks/adopters.py`](../tools/checks/adopters.py) (#161): a ✓ links the
+first file, in path order, that names the piece in its code. Never edit it by
+hand; `make adopters` regenerates it. A protocol changes its pieces in its own
+repository, so the weekly `adopters` workflow compares the table with the
+protocols and keeps one `[adopters] N change(s)` issue here while they differ.
+The script searches the text and does not compile it, so a missed or an extra
+user is possible: open the linked file before a decision rests on a row.
+The `core/` paths below are swarm-routing/swarm-core's since #231 (the
+primitives' home); this module passes them on to every module that links
+`${libswarm-core}`.
 
-| Piece | What it is for | ARA | BeeAdHoc | Termite | HOPNET | AntHocNet |
-|---|---|---|---|---|---|---|
-| `RouteDecision` (`core/swarm-route-decision.h`) | The contract between a protocol's core and its adapter: the core returns decisions (forward, hold, drop, send an ant), the adapter only carries them out | ✓ | ✓ | ✓ | ✓ | ✓ (S3) |
-| Ports: `IClock`, `IRng`, `ITimerScheduler`, `INeighborProvider` (`core/swarm-ports.h`) | Time, randomness, timers and neighbours without a simulator, which keeps every core deterministic and testable alone | ✓ | ✓ | ✓ | ✓ | ✓ (S2) |
-| `IRouterObserver` (`core/swarm-observer.h`) | The same internal metrics from every protocol: control traffic by kind, route changes, data decisions, state size | ✓ | ✓ | ✓ | ✓ | ✓ (S2) |
-| `WireWriter`, `WireReader` (`core/swarm-wire.h`) | Versioned, bounds-checked little-endian headers (org golden rule 3) | ✓ | ✓ | ✓ | ✓ | S6 |
-| `DedupHistory` (`core/swarm-dedup-history.h`) | Bounded duplicate suppression, optional entry lifetime | ✓ | ✓ | ✓ | ✓ | S4 |
-| `PheromoneTable` (`core/swarm-pheromone-table.h`) | Per-destination pheromone rows, best entry, evaporation with ages (#124) | ✓ | – | ✓ | ✓ | S7 |
-| Roulette selection, `evaporationFactor` (`core/swarm-selection.h`) | Probabilistic next-hop choice and decay | ✓ | – | ✓ | ✓ | S7 |
-| `VisitedPath` (`core/swarm-visited-path.h`) | The bounded path an ant carries, with back-times (#125) | – | – | – | ✓ | S5 |
-| `EnergyMetric` (`core/swarm-energy-metric.h`) | Battery-aware link cost (1 / residual energy per hop) | – | ✓ | – | – | S8 |
-| `FuzzyMetric` (`core/swarm-fuzzy-metric.h`, #3) | Fuzzy delay × stability link quality | – | – | – | – | experimental now; second user decided after 1.0.0 |
-| `SwarmRoutingBase` (`model/swarm-routing-base.h`) | ns-3 adapter base: sockets, held packets, previous hop, node lifecycle, observer trace sources | ✓ | ✓ | ✓ | ✓ | S10 |
-| `DeferredPacketQueue` (`model/swarm-deferred-packet-queue.h`) | Packets waiting for a route, with hold classes (#126) | ✓ | through the base | through the base | through the base | S10 |
-| `WifiLinkMonitor` (`model/swarm-wifi-link-monitor.h`) | Link breaks from Wi-Fi retry-limit drops, `OnTxFailure` (#128) | ✓ | ✓ | ✓ | ✓ | S10 |
-| `EnergyMetricHook` (`model/swarm-energy-metric-hook.h`) | `IEnergy` from an ns-3 `EnergySource` | – | ✓ | – | – | S10 |
-| `IslLinkMonitor` (`model/swarm-isl-link-monitor.h`, #4) | Inter-satellite links without hello | – | – | – | – | experimental now; second user decided after 1.0.0 |
-| `SwarmLifecycleHelper` (`helper/swarm-lifecycle-helper.h`, #43) | Scripted shutdown, crash and restart, the same for every arm | benchmarks | benchmarks | benchmarks | benchmarks | benchmarks |
-| Testbench (`core/testbench/swarm-testbench.h`, #15) | A protocol core's trends tested without ns-3 | tests | tests | tests | tests | – |
+<!-- adopters:begin (tools/checks/adopters.py generate; do not edit) -->
+| Piece | What it is for | ARA | BeeAdHoc | Termite | HOPNET | AntHocNet | Users |
+|---|---|---|---|---|---|---|---|
+| `RouteDecision` (`core/swarm-route-decision.h`) | The contract between a protocol's core and its adapter: the core returns decisions (forward, hold, drop, send an ant), the adapter only carries them out | [✓](https://github.com/swarm-routing/ARA/blob/main/core/ara-router.cc) | [✓](https://github.com/swarm-routing/BeeAdHoc/blob/main/core/beeadhoc-router.cc) | [✓](https://github.com/swarm-routing/Termite/blob/main/core/termite-router.cc) | [✓](https://github.com/swarm-routing/HOPNET/blob/main/core/hopnet-interzone.cc) | [✓](https://github.com/swarm-routing/AntHocNet/blob/main/core/include/anthocnet/core/route_decision.h) | 5 |
+| Ports: `IClock`, `IRng`, `ITimerScheduler`, `INeighborProvider` (`core/swarm-ports.h`) | Time, randomness, timers and neighbours without a simulator, which keeps every core deterministic and testable alone | [✓](https://github.com/swarm-routing/ARA/blob/main/core/ara-router.cc) | [✓](https://github.com/swarm-routing/BeeAdHoc/blob/main/core/beeadhoc-forager.cc) | [✓](https://github.com/swarm-routing/Termite/blob/main/core/termite-router.cc) | [✓](https://github.com/swarm-routing/HOPNET/blob/main/core/hopnet-intrazone.h) | [✓](https://github.com/swarm-routing/AntHocNet/blob/main/core/include/anthocnet/core/ports.h) | 5 |
+| `IRouterObserver` (`core/swarm-observer.h`) | The same internal metrics from every protocol: control traffic by kind, route changes, data decisions, state size | [✓](https://github.com/swarm-routing/ARA/blob/main/core/ara-ant.h) | [✓](https://github.com/swarm-routing/BeeAdHoc/blob/main/core/beeadhoc-forager.cc) | [✓](https://github.com/swarm-routing/Termite/blob/main/core/termite-packet.h) | [✓](https://github.com/swarm-routing/HOPNET/blob/main/core/hopnet-ant.cc) | [✓](https://github.com/swarm-routing/AntHocNet/blob/main/core/include/anthocnet/core/ports.h) | 5 |
+| `WireWriter`, `WireReader`, `FixedWireWriter` (`core/swarm-wire.h`) | Versioned, bounds-checked little-endian headers (org golden rule 3) | [✓](https://github.com/swarm-routing/ARA/blob/main/core/ara-ant.cc) | [✓](https://github.com/swarm-routing/BeeAdHoc/blob/main/core/beeadhoc-scout.cc) | [✓](https://github.com/swarm-routing/Termite/blob/main/core/termite-packet.cc) | [✓](https://github.com/swarm-routing/HOPNET/blob/main/core/hopnet-ant.cc) | [✓](https://github.com/swarm-routing/AntHocNet/blob/main/core/src/ant_message_codec.cpp) | 5 |
+| `Envelope` (`core/swarm-envelope.h`) | The common header that names the protocol of a control packet | – | – | – | – | – | 0 |
+| `DedupHistory` (`core/swarm-dedup-history.h`) | Bounded duplicate suppression, optional entry lifetime | [✓](https://github.com/swarm-routing/ARA/blob/main/core/ara-router.h) | [✓](https://github.com/swarm-routing/BeeAdHoc/blob/main/core/beeadhoc-router.h) | – | [✓](https://github.com/swarm-routing/HOPNET/blob/main/core/hopnet-interzone.h) | [✓](https://github.com/swarm-routing/AntHocNet/blob/main/core/include/anthocnet/core/ant_router_logic.h) | 4 |
+| `PheromoneTable` (`core/swarm-pheromone-table.h`) | Per-destination pheromone rows, best entry, evaporation with ages (#124) | [✓](https://github.com/swarm-routing/ARA/blob/main/core/ara-router.h) | – | [✓](https://github.com/swarm-routing/Termite/blob/main/core/termite-router.cc) | [✓](https://github.com/swarm-routing/HOPNET/blob/main/core/hopnet-intrazone-table.h) | [✓](https://github.com/swarm-routing/AntHocNet/blob/main/core/include/anthocnet/core/pheromone_table.h) | 4 |
+| Roulette selection, `evaporationFactor` (`core/swarm-selection.h`) | Probabilistic next-hop choice and decay | [✓](https://github.com/swarm-routing/ARA/blob/main/core/ara-router.cc) | – | [✓](https://github.com/swarm-routing/Termite/blob/main/core/termite-router.cc) | [✓](https://github.com/swarm-routing/HOPNET/blob/main/core/hopnet-intrazone.cc) | – | 3 |
+| `det::pow`, `det::exp` (`core/swarm-det-math.h`) | Mathematics with the same bits on every platform | – | – | [✓](https://github.com/swarm-routing/Termite/blob/main/core/termite-router.cc) | – | [✓](https://github.com/swarm-routing/AntHocNet/blob/main/core/include/anthocnet/core/link_metric.h) | 2 |
+| `VisitedPath` (`core/swarm-visited-path.h`) | The bounded path an ant carries, with back-times (#125) | – | – | – | [✓](https://github.com/swarm-routing/HOPNET/blob/main/core/hopnet-ant.h) | [✓](https://github.com/swarm-routing/AntHocNet/blob/main/core/include/anthocnet/core/visited_path.h) | 2 |
+| Link seam: `ILinkMetric`, `ILinkState`, `ILinkQuality` (`core/swarm-link-metric.h`, `core/swarm-ports.h`) | A link's cost, MAC state and signal, whatever measures them | – | – | – | [✓](https://github.com/swarm-routing/HOPNET/blob/main/core/hopnet-intrazone.h) | [✓](https://github.com/swarm-routing/AntHocNet/blob/main/core/include/anthocnet/core/link_metric.h) | 2 |
+| Energy ports: `IEnergy`, `IEnergyProvider` (`core/swarm-ports.h`) | A node's battery without a simulator | – | [✓](https://github.com/swarm-routing/BeeAdHoc/blob/main/core/beeadhoc-router.cc) | – | – | [✓](https://github.com/swarm-routing/AntHocNet/blob/main/core/include/anthocnet/core/ports.h) | 2 |
+| `EnergyMetric` (`core/swarm-energy-metric.h`) | Battery-aware link cost (1 / residual energy per hop) | – | – | – | – | [✓](https://github.com/swarm-routing/AntHocNet/blob/main/core/include/anthocnet/core/link_metric.h) | 1 |
+| `FuzzyMetric` (`core/swarm-fuzzy-metric.h`, #3), experimental | Fuzzy delay × stability link quality | – | – | – | – | – | 0 |
+| `ILocationProvider`, `ILocationService` (`core/swarm-location.h`), `MobilityLocationProvider` (`model/swarm-mobility-location-provider.h`, #232), experimental | A node's position, and the ns-3 one from its `MobilityModel` | – | – | – | – | – | 0 |
+| `SwarmRoutingBase` (`model/swarm-routing-base.h`) | ns-3 adapter base: sockets, held packets, previous hop, node lifecycle, observer trace sources | [✓](https://github.com/swarm-routing/ARA/blob/main/ns3/model/ara-routing-protocol.cc) | [✓](https://github.com/swarm-routing/BeeAdHoc/blob/main/ns3/model/beeadhoc-routing-protocol.cc) | [✓](https://github.com/swarm-routing/Termite/blob/main/ns3/model/termite-routing-protocol.cc) | [✓](https://github.com/swarm-routing/HOPNET/blob/main/ns3/model/hopnet-routing-protocol.cc) | [✓](https://github.com/swarm-routing/AntHocNet/blob/main/ns3/anthocnet/model/anthocnet-routing-protocol.cc) | 5 |
+| `SwarmRoutingHelper`, `SwarmMonitorHelper` (`helper/swarm-routing-helper.h`) | One-call install of a protocol and its monitors, streams and statistics | [✓](https://github.com/swarm-routing/ARA/blob/main/ns3/helper/ara-helper.cc) | [✓](https://github.com/swarm-routing/BeeAdHoc/blob/main/ns3/helper/beeadhoc-helper.cc) | [✓](https://github.com/swarm-routing/Termite/blob/main/ns3/helper/termite-helper.cc) | [✓](https://github.com/swarm-routing/HOPNET/blob/main/ns3/helper/hopnet-helper.cc) | – | 4 |
+| ns-3 ports: `SwarmClock`, `SwarmRng`, `SwarmTimerScheduler`, the null ports (`model/swarm-ns3-ports.h`) | swarm-core's ports on ns-3's clock, random streams and events | [✓](https://github.com/swarm-routing/ARA/blob/main/ns3/model/ara-routing-protocol.cc) | [✓](https://github.com/swarm-routing/BeeAdHoc/blob/main/ns3/model/beeadhoc-routing-protocol.cc) | [✓](https://github.com/swarm-routing/Termite/blob/main/ns3/model/termite-routing-protocol.cc) | [✓](https://github.com/swarm-routing/HOPNET/blob/main/ns3/model/hopnet-routing-protocol.cc) | through the base | 5 |
+| `BufferWireWriter`, `ReadWireBytes` (`model/swarm-wire-buffer.h`, #46) | The core's wire format straight into and out of an ns-3 `Buffer` | [✓](https://github.com/swarm-routing/ARA/blob/main/ns3/model/ara-header.cc) | [✓](https://github.com/swarm-routing/BeeAdHoc/blob/main/ns3/model/beeadhoc-header.cc) | [✓](https://github.com/swarm-routing/Termite/blob/main/ns3/model/termite-header.cc) | – | – | 3 |
+| `DeferredPacketQueue` (`model/swarm-deferred-packet-queue.h`) | Packets waiting for a route, with hold classes (#126) | [✓](https://github.com/swarm-routing/ARA/blob/main/ns3/model/ara-routing-protocol.cc) | [✓](https://github.com/swarm-routing/BeeAdHoc/blob/main/ns3/model/beeadhoc-routing-protocol.cc) | [✓](https://github.com/swarm-routing/Termite/blob/main/ns3/model/termite-routing-protocol.cc) | through the base | [✓](https://github.com/swarm-routing/AntHocNet/blob/main/ns3/anthocnet/model/anthocnet-routing-protocol.cc) | 5 |
+| `WifiLinkMonitor` (`model/swarm-wifi-link-monitor.h`) | Link breaks from Wi-Fi retry-limit drops, `OnTxFailure` (#128) | through the helper | through the helper | through the helper | through the helper | [✓](https://github.com/swarm-routing/AntHocNet/blob/main/ns3/anthocnet/model/anthocnet-routing-protocol.cc) | 5 |
+| `EnergyMetricHook` (`model/swarm-energy-metric-hook.h`) | `IEnergy` from an ns-3 `EnergySource` | – | – | – | – | – | 0 |
+| `IslLinkMonitor` (`model/swarm-isl-link-monitor.h`, #4), experimental | Inter-satellite links without hello | – | – | – | – | – | 0 |
+| `SwarmLifecycleHelper` (`helper/swarm-lifecycle-helper.h`, #43) | Scripted shutdown, crash and restart, the same for every arm | [tests](https://github.com/swarm-routing/ARA/blob/main/ns3/test/ara-test-suite.cc) | [tests](https://github.com/swarm-routing/BeeAdHoc/blob/main/ns3/test/beeadhoc-test-suite.cc) | [tests](https://github.com/swarm-routing/Termite/blob/main/ns3/test/termite-test-suite.cc) | [tests](https://github.com/swarm-routing/HOPNET/blob/main/ns3/test/hopnet-test-suite.cc) | – | 4 |
+| Testbench (`core/testbench/swarm-testbench.h`, #15) | A protocol core's trends tested without ns-3 | [tests](https://github.com/swarm-routing/ARA/blob/main/core/test/test-contract.cc) | [tests](https://github.com/swarm-routing/BeeAdHoc/blob/main/core/test/beeadhoc-testbench-node.h) | [tests](https://github.com/swarm-routing/Termite/blob/main/core/test/test-contract.cc) | [tests](https://github.com/swarm-routing/HOPNET/blob/main/core/test/hopnet-bench-node.h) | [tests](https://github.com/swarm-routing/AntHocNet/blob/main/core/tests/test_swarm_contract.cpp) | 5 |
+<!-- adopters:end -->
 
 "through the base" means the protocol uses the piece only through
-`SwarmRoutingBase`, which owns one.
+`SwarmRoutingBase`, which owns one. "through the helper" means its helper
+derives from `SwarmRoutingHelper`, whose `Install` puts the monitor on every
+node it applies to (`EnergyMetricHook` counts only when the protocol also reads
+`IEnergy`). Both count as a user. "tests" is a use in the protocol's tests or
+benchmarks, counted only for the pieces made for them (below).
+
+AntHocNet's port onto swarm-core (swarm-routing/AntHocNet#1019, #14) is done:
+its slices S0–S11 are in its `main`. It keeps its own next-hop selection and
+its own ns-3 helper, so those rows stay empty for it.
 
 `SwarmLifecycleHelper` switches radios too (#288): a crash turns every Wi-Fi
 radio of the node off (`WifiPhy::SetOffMode`) and empties its MAC queues, so
@@ -66,10 +88,12 @@ from inside a callback of this module (#381, #384):
 ## Pieces without two users
 
 Counting rule: a protocol counts as a user when its `core/` or `ns3/` uses
-the piece. The test and benchmark tools are the exception: the testbench and
-`SwarmLifecycleHelper` exist for tests and benchmarks, so their users are
-counted from those (four protocols each, the rows above), and they are not
-below two.
+the piece, without their tests, benchmarks and examples. The test and
+benchmark tools are the exception: the testbench and `SwarmLifecycleHelper`
+exist for tests and benchmarks, so their users are counted from those. The
+comparison benchmark that runs `SwarmLifecycleHelper` for every protocol moved
+to swarm-routing/ns3-tools (`ns3/routing-bench`), which the table does not
+read, so its row shows only a protocol's own use.
 
 `FuzzyMetric` and `IslLinkMonitor` (with `SwarmRoutingBase`'s
 `IslHelloSuppression`, `OnLinkUp`, `BeaconSuppressed` and
@@ -80,9 +104,8 @@ and whether a second protocol adopts each is decided in a release after
 1.0.0. AntHocNet has no fuzzy metric to port; its inline ISL code is where
 `IslLinkMonitor` came from (#3, #4).
 
-`EnergyMetric`, `EnergyMetricHook` and `VisitedPath` have one user until
-AntHocNet's port adopts them (S8, S10, S5 of swarm-routing/AntHocNet#1019).
-Any other piece still below two users when v1.0.0 is cut is made
-experimental the same way, before the cut. Deprecating a piece is a later
-step, in a minor release after 1.0.0, by the two-step rule in
-[api-policy.md](api-policy.md).
+`Envelope`, `EnergyMetric` and `EnergyMetricHook` are below two users too, and
+frozen: the first two in swarm-core's API, the hook in this module's. Marking
+a frozen item experimental is a breaking change, so what remains for a piece
+no second protocol adopts is deprecation, in a minor release, by the two-step
+rule in [api-policy.md](api-policy.md).
