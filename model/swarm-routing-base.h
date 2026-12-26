@@ -62,6 +62,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -472,6 +473,8 @@ protected:
     NextHopRoute ResolveNextHop(Ipv4Address next) const;
 
 private:
+    /// Tells by m_life whether a sink it woke has restarted the node (#381).
+    friend class SwarmLifecycleHelper;
     Ptr<Node> NodeOf() const;
     Ptr<Ipv4Route> LoopbackRoute(const Ipv4Header& header, Ptr<NetDevice> oif) const;
     Ptr<Ipv4Route> DirectRoute(Ipv4Address dst, Ipv4Address next, Ipv4Address src) const;
@@ -480,6 +483,8 @@ private:
     void RefreshPorts() const;
     int32_t InterfaceTowards(Ipv4Address next) const;
     void PurgeTick();
+    /// Closes the sockets of an interface in m_goingDown, once.
+    void CloseGoingDown(uint32_t interface);
     /// RouteInput's result for a packet whose node went down in a hook; reports
     /// the loss when ns-3 will not (#381).
     bool LostInHook(Ptr<const Packet> p, const Ipv4Header& header);
@@ -556,6 +561,9 @@ private:
     /// callback, a send) compares it afterwards: moved, and the work belongs
     /// to a life that has ended, whether or not the node is up again (#381).
     uint64_t m_life = 0;
+    /// Interfaces whose sockets NotifyInterfaceDown still has to close: a sink
+    /// of the link change may bring one up again first, with new sockets.
+    std::set<uint32_t> m_goingDown;
     bool m_shuttingDown = false;        ///< in DoNodeShutdown
     bool m_tearingDown = false;         ///< in Crash or GoDown, up to the Lifecycle trace
     bool m_startAfterTeardown = false;  ///< Start was called meanwhile

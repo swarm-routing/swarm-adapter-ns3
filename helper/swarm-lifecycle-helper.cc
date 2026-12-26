@@ -147,6 +147,7 @@ void SwarmLifecycleHelper::Apply(Ptr<Node> node, SwarmLifecycleOp op) {
     NS_LOG_FUNCTION(node->GetId() << static_cast<int>(op));
     Ptr<SwarmRoutingBase> protocol = SwarmProtocolOf(node);
     uint64_t generation = NextGeneration(node);
+    uint64_t life = 0;
     // A callback of the protocol's teardown may have restarted the node: the
     // interfaces and radios are then the new life's (#381). The protocol's
     // state decides, not the generation: an operation asked in the callback
@@ -169,8 +170,9 @@ void SwarmLifecycleHelper::Apply(Ptr<Node> node, SwarmLifecycleOp op) {
     case SwarmLifecycleOp::Crash:
         // The radios first: what the MAC had queued or on the air is lost, also
         // when a callback restarts the node.
+        life = protocol ? protocol->m_life : 0;
         SetRadios(node, false, true, generation);
-        if (protocol) {
+        if (protocol && protocol->m_life == life) {  // else a sink of the drops did it
             protocol->Crash();
         }
         if (up()) {

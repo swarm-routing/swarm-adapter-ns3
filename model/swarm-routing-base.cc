@@ -811,6 +811,7 @@ void SwarmRoutingBase::DiscardDeferred(Ipv4Address dst) {
 
 void SwarmRoutingBase::NotifyInterfaceUp(uint32_t interface) {
     m_portsStale = true;
+    CloseGoingDown(interface);  // up again before NotifyInterfaceDown closed them (#381)
     Ptr<Ipv4L3Protocol> l3 = m_ipv4->GetObject<Ipv4L3Protocol>();
     const uint64_t life = m_life;
     if (Ptr<IslLinkMonitor> isl = NodeOf()->GetObject<IslLinkMonitor>()) {
@@ -846,8 +847,16 @@ void SwarmRoutingBase::NotifyInterfaceUp(uint32_t interface) {
 }
 
 void SwarmRoutingBase::NotifyInterfaceDown(uint32_t interface) {
+    m_goingDown.insert(interface);
     if (Ptr<IslLinkMonitor> isl = NodeOf()->GetObject<IslLinkMonitor>()) {
         isl->NotifyInterface(interface, false);
+    }
+    CloseGoingDown(interface);
+}
+
+void SwarmRoutingBase::CloseGoingDown(uint32_t interface) {
+    if (m_goingDown.erase(interface) == 0) {
+        return;
     }
     for (auto* m : {&m_sockets, &m_bcastSockets}) {
         for (auto it = m->begin(); it != m->end();) {

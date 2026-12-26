@@ -33,9 +33,11 @@
 #include "ns3/string.h"
 #include "ns3/swarm-core-module.h"
 #include "ns3/tag.h"
+#include "ns3/txop.h"
 #include "ns3/udp-socket-factory.h"
 #include "ns3/uinteger.h"
 #include "ns3/wifi-helper.h"
+#include "ns3/wifi-mac-queue.h"
 #include "ns3/yans-wifi-helper.h"
 
 #include <array>
@@ -1852,10 +1854,21 @@ private:
                 MakeBoundCallback(
                     +[](std::function<void()>* r, Ipv4Address, bool) { (*r)(); }, &restart));
         });
+        Toy(n1)->inHook["start"] = [n1]() { Toy(n1)->SendHelloNow(); };
         At(1.0, [&]() { SwarmLifecycleHelper::Apply(n1, SwarmLifecycleOp::Crash); });
+        const std::vector<std::string>& heard = Toy(line.nodes.Get(0))->controlLog;
+        std::size_t atStart = 0;
+        bool sent = false;
+        At(1.5, [&]() {
+            atStart = heard.size();
+            sent = Toy(n1)->HelloOn(1);
+        });
         Simulator::Stop(Seconds(2));
         Simulator::Run();
         NS_TEST_EXPECT_MSG_EQ(Toy(n1)->IsDown(), false, "restarted");
+        NS_TEST_EXPECT_MSG_EQ(atStart, 1u, "the start's hello left once");
+        NS_TEST_EXPECT_MSG_EQ(sent, true, "the first interface has its socket");
+        NS_TEST_EXPECT_MSG_EQ(heard.size(), 2u, "and its hello arrives");
         Ptr<Ipv4> ipv4 = n1->GetObject<Ipv4>();
         NS_TEST_EXPECT_MSG_EQ((ipv4->IsUp(1) && ipv4->IsUp(2)), true, "with both interfaces");
     }
@@ -1967,6 +1980,47 @@ private:
         NS_TEST_EXPECT_MSG_EQ(Toy(nodes.Get(1))->controlLog.size() > heard, true,
                               "the new life's frames are");
     }
+    /// The helper's crash, the protocol crashed and restarted by a sink of the
+    /// MAC queue it empties first: the new life is not crashed again.
+    void WifiFlushRestarts(Line& /*line*/) {
+        NodeContainer nodes;
+        nodes.Create(2);
+        NetDeviceContainer devs = AdhocWifi(nodes, 50.0);
+        SwarmRoutingHelper("ns3::swarmtest::ToyProtocol").Install(nodes);
+        Ipv4AddressHelper a;
+        a.SetBase("10.2.1.0", "255.255.255.0");
+        a.Assign(devs);
+        Ptr<Node> n0 = nodes.Get(0);
+        Ptr<WifiNetDevice> dev = DynamicCast<WifiNetDevice>(devs.Get(0));
+        bool done = false;
+        std::function<void()> restart = [&]() {
+            if (!done) {
+                done = true;
+                Toy(n0)->Crash();
+                Toy(n0)->Start();
+            }
+        };
+        At(1.0, [&]() {
+            for (AcIndex ac : {AC_BE_NQOS, AC_BE}) {
+                if (Ptr<Txop> txop = dev->GetMac()->GetTxopFor(ac)) {
+                    txop->GetWifiMacQueue()->TraceConnectWithoutContext(
+                        "Drop", MakeBoundCallback(
+                                    +[](std::function<void()>* r, Ptr<const WifiMpdu>) { (*r)(); },
+                                    &restart));
+                }
+            }
+            for (int i = 0; i < 5; ++i) {
+                Toy(n0)->SendHelloNow();
+            }
+            SwarmLifecycleHelper::Apply(n0, SwarmLifecycleOp::Crash);
+        });
+        Simulator::Stop(Seconds(1.2));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(done, true, "the flush reports its drops");
+        NS_TEST_EXPECT_MSG_EQ(Toy(n0)->IsDown(), false, "the new life goes on");
+        NS_TEST_EXPECT_MSG_EQ(dev->GetPhy()->IsStateOff(), false, "with its radio on");
+        NS_TEST_EXPECT_MSG_EQ(n0->GetObject<Ipv4>()->IsUp(1), true, "and its interface up");
+    }
     void WifiHelperRestarts(Line& /*line*/) { WifiCrashRestarts(true); }
     void WifiProtocolRestarts(Line& /*line*/) { WifiCrashRestarts(false); }
 
@@ -2022,6 +2076,7 @@ std::vector<TestCase*> LifecycleReentryTestCase::All() {
             new T("defer, restart", &T::DeferRestarts),
             new T("requeue, flush", &T::RequeueFlushed),
             new T("helper crash on Wi-Fi, restart", &T::WifiHelperRestarts),
+            new T("helper crash on Wi-Fi, restart at the queue", &T::WifiFlushRestarts),
             new T("helper crash on Wi-Fi, protocol restart", &T::WifiProtocolRestarts)};
 }
 
