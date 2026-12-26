@@ -23,6 +23,19 @@
 // switches them on (ResumeFromOff) before the interfaces come up. A device
 // that is not a WifiNetDevice keeps its radio on, as before.
 //
+// A radio that is sending goes off when that frame ends (#384): the frame on
+// the air completes, at most one per radio. The protocol and the interfaces
+// are down from the operation's own instant, and a sending radio receives
+// nothing. A start before the frame ends leaves the radio on.
+//
+// Apply from inside a callback: the contract of SwarmRoutingBase's lifecycle
+// holds for this module's callbacks, and a start asked during a teardown takes
+// effect once the interfaces and radios are down too. From a trace source or
+// listener of ns-3's Wi-Fi PHY and MAC, always schedule it
+// (Simulator::ScheduleNow): it switches the radio off in the middle of ns-3's
+// own work, and ns-3 then aborts (in PhyTxBegin, PhyRxBegin or the MAC queue's
+// Enqueue, for example).
+//
 //   SwarmLifecycleHelper life;
 //   life.Schedule(Seconds(20), nodes.Get(3), SwarmLifecycleOp::Crash);
 //   life.Schedule(Seconds(40), nodes.Get(3), SwarmLifecycleOp::Start);
@@ -71,6 +84,10 @@ public:
 
     /// "start", "shutdown" or "crash"; false for anything else.
     static bool ParseOp(const std::string& name, SwarmLifecycleOp& op);
+
+private:
+    /// A shutdown or crash, complete, then the start asked meanwhile, if any.
+    static void TakeDown(Ptr<Node> node, Ptr<SwarmRoutingBase> protocol, SwarmLifecycleOp op);
 };
 
 }  // namespace ns3

@@ -128,6 +128,14 @@ public:
     Ptr<DeferredPacketQueue> GetDeferredQueue() const { return m_queue; }
 
     // --- node lifecycle (#43) -------------------------------------------------
+    //
+    // From inside a callback of this module (a trace sink, an error callback)
+    // the three may be called directly: that does not abort the simulation, and
+    // a Start asked during the teardown takes effect once it is complete. What
+    // the interrupted call still does is not specified: a last control packet or
+    // decision of the old life may leave, and state just cleared may get one
+    // stale entry. A scenario that needs a clean cut schedules the call
+    // (Simulator::ScheduleNow), at the same simulated time (#381, #384).
 
     /// Graceful shutdown: DoNodeShutdown runs first, while the node is still
     /// up (so the protocol can send its leaving control), then the base
@@ -136,7 +144,8 @@ public:
     /// when already down. Completes in zero simulated time.
     void Shutdown();
     /// Crash: the node is down at once, so DoNodeCrash can send nothing; then
-    /// the same teardown as Shutdown. A no-op when already down.
+    /// the same teardown as Shutdown. On a node already down it only cancels a
+    /// start that waits for the teardown under way, as Shutdown does.
     void Crash();
     /// Brings a down node back: routing is accepted again, the purge timer
     /// restarts, then DoNodeStart re-initialises the protocol. A no-op when up.
@@ -473,7 +482,7 @@ protected:
     NextHopRoute ResolveNextHop(Ipv4Address next) const;
 
 private:
-    /// Tells by m_life whether a sink it woke has restarted the node (#381).
+    /// Holds a start back until it has taken the whole node down (#384).
     friend class SwarmLifecycleHelper;
     Ptr<Node> NodeOf() const;
     Ptr<Ipv4Route> LoopbackRoute(const Ipv4Header& header, Ptr<NetDevice> oif) const;
@@ -566,6 +575,7 @@ private:
     std::set<uint32_t> m_goingDown;
     bool m_shuttingDown = false;        ///< in DoNodeShutdown
     bool m_tearingDown = false;         ///< in Crash or GoDown, up to the Lifecycle trace
+    bool m_startHeld = false;           ///< the helper is taking the node down
     bool m_startAfterTeardown = false;  ///< Start was called meanwhile
     /// IslHelloSuppression (#4), and the time-0 announcement it schedules.
     bool m_islHelloSuppression = false;
