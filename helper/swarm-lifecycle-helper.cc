@@ -36,28 +36,28 @@ Time ShutdownRadioGrace() {
     return MilliSeconds(100);
 }
 
-/// Each node's lifecycle generation, moved by every operation on it: a
-/// deferred radio switch-off runs only if no operation came after the one
-/// that scheduled it. One entry per node id (org rule 7).
-std::map<uint32_t, uint64_t>& Generations() {
-    static std::map<uint32_t, uint64_t> generations;
-    return generations;
-}
+/// What the helper keeps per node, one entry per node id (org rule 7).
+struct NodeLife {
+    /// Moved by every operation: a deferred radio switch-off runs only if no
+    /// operation came after the one that scheduled it.
+    uint64_t generation = 0;
+    bool goingDown = false;  ///< in TakeDown; the operations below were asked meanwhile
+    bool crash = false;      ///< a crash
+    bool start = false;      ///< a start, and nothing after it
+};
 
-uint64_t NextGeneration(Ptr<Node> node) {
-    return ++Generations()[node->GetId()];
-}
-
-uint64_t CurrentGeneration(Ptr<Node> node) {
-    return Generations()[node->GetId()];
+NodeLife& LifeOf(Ptr<Node> node) {
+    static std::map<uint32_t, NodeLife> lives;
+    return lives[node->GetId()];
 }
 
 bool IsCurrent(Ptr<Node> node, uint64_t generation) {
-    return CurrentGeneration(node) == generation;
+    return LifeOf(node).generation == generation;
 }
 
 /// Interface 0 is the loopback; every other one is routed. Stops when a
-/// callback applied a later operation to the node, which has then set them all.
+/// callback applied a later operation to the node, which has then set them all
+/// (a crash while they come up; one that goes down is finished first).
 void SetInterfaces(Ptr<Node> node, bool up, uint64_t generation) {
     Ptr<Ipv4> ipv4 = node->GetObject<Ipv4>();
     if (!ipv4) {
@@ -149,54 +149,66 @@ bool SwarmLifecycleHelper::ParseOp(const std::string& name, SwarmLifecycleOp& op
 void SwarmLifecycleHelper::Apply(Ptr<Node> node, SwarmLifecycleOp op) {
     NS_LOG_FUNCTION(node->GetId() << static_cast<int>(op));
     Ptr<SwarmRoutingBase> protocol = SwarmProtocolOf(node);
-    uint64_t generation = NextGeneration(node);
-    uint64_t life = 0;
-    // A callback of the protocol's teardown may have restarted the node: the
-    // interfaces and radios are then the new life's (#381). The protocol's
-    // state decides, not the generation: an operation asked in the callback
-    // may have been ignored or cancelled, and this one then still has to
-    // finish the teardown.
-    const auto up = [&]() { return protocol && !protocol->IsDown(); };
-    switch (op) {
-    case SwarmLifecycleOp::Shutdown:
-        if (protocol) {
+    NodeLife& life = LifeOf(node);
+    if (life.goingDown) {
+        // Asked by a callback of the teardown under way (#381, #384): a start
+        // waits for its end, a crash goes on with it. The last one asked wins.
+        // With a protocol, that one remembers the start.
+        life.start = op == SwarmLifecycleOp::Start;
+        life.crash = life.crash || op == SwarmLifecycleOp::Crash;
+        if (protocol && op == SwarmLifecycleOp::Start) {
+            protocol->Start();
+        } else if (protocol && op == SwarmLifecycleOp::Crash) {
+            protocol->Crash();
+        } else if (protocol) {
+            protocol->Shutdown();
+        }
+        return;
+    }
+    const uint64_t generation = ++life.generation;
+    if (op != SwarmLifecycleOp::Start) {
+        TakeDown(node, protocol, op);
+        return;
+    }
+    SetRadios(node, true, false, generation);
+    SetInterfaces(node, true, generation);  // then: the protocol's sockets come back with them
+    if (protocol && IsCurrent(node, generation)) {
+        protocol->Start();
+    }
+}
+
+void SwarmLifecycleHelper::TakeDown(Ptr<Node> node, Ptr<SwarmRoutingBase> protocol,
+                                    SwarmLifecycleOp op) {
+    NodeLife& life = LifeOf(node);
+    const uint64_t generation = life.generation;
+    life.goingDown = true;
+    life.crash = op == SwarmLifecycleOp::Crash;
+    life.start = false;
+    if (protocol) {
+        protocol->m_startHeld = true;  // also a start of the protocol alone waits
+        if (life.crash) {
+            protocol->Crash();
+        } else {
             protocol->Shutdown();  // the leaving control goes out before the interfaces go
         }
-        if (up()) {
-            break;
-        }
-        generation = CurrentGeneration(node);
+    }
+    // Still up only when asked from the protocol's own Shutdown, which ends it.
+    if (!protocol || protocol->IsDown()) {
         SetInterfaces(node, false, generation);
-        // The leaving control is queued in the MAC: the radio stays on to send it.
-        Simulator::Schedule(ShutdownRadioGrace(), &RadiosOffAfterShutdown, node, generation);
-        break;
-    case SwarmLifecycleOp::Crash:
-        // The radios first: what the MAC had queued or on the air is lost, also
-        // when a callback restarts the node.
-        life = protocol ? protocol->m_life : 0;
-        SetRadios(node, false, true, generation);
-        if (protocol && protocol->m_life == life) {  // else a sink of the drops did it
-            protocol->Crash();
-        }
-        if (up()) {
-            // Also after a restart of the protocol alone; a new generation, so
-            // that no switch-off still pending follows.
-            SetRadios(node, true, false, NextGeneration(node));
-            break;
-        }
-        generation = CurrentGeneration(node);
-        SetInterfaces(node, false, generation);
-        if (IsCurrent(node, generation)) {
+        if (life.crash) {
             SetRadios(node, false, true, generation);
+        } else {
+            // The leaving control is queued in the MAC: the radio stays on to send it.
+            Simulator::Schedule(ShutdownRadioGrace(), &RadiosOffAfterShutdown, node, generation);
         }
-        break;
-    case SwarmLifecycleOp::Start:
-        SetRadios(node, true, false, generation);
-        SetInterfaces(node, true, generation);  // then: the protocol's sockets come back with them
-        if (protocol && IsCurrent(node, generation)) {
-            protocol->Start();
-        }
-        break;
+    }
+    life.goingDown = false;
+    if (protocol) {
+        protocol->m_startHeld = false;
+        life.start = protocol->m_startAfterTeardown;
+    }
+    if (life.start) {
+        Apply(node, SwarmLifecycleOp::Start);
     }
 }
 

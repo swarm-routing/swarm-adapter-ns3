@@ -28,6 +28,11 @@
 // are down from the operation's own instant, and a sending radio receives
 // nothing. A start before the frame ends leaves the radio on.
 //
+// An operation asked by a callback of a teardown (a trace sink of the drops,
+// the link changes or the lifecycle itself) does not split it: a start waits
+// until the node is down whole, then runs at the same simulated time, and
+// brings the node back whole, also when it was asked of the protocol alone.
+//
 //   SwarmLifecycleHelper life;
 //   life.Schedule(Seconds(20), nodes.Get(3), SwarmLifecycleOp::Crash);
 //   life.Schedule(Seconds(40), nodes.Get(3), SwarmLifecycleOp::Start);
@@ -76,6 +81,10 @@ public:
 
     /// "start", "shutdown" or "crash"; false for anything else.
     static bool ParseOp(const std::string& name, SwarmLifecycleOp& op);
+
+private:
+    /// A shutdown or crash, complete, then the start asked meanwhile, if any.
+    static void TakeDown(Ptr<Node> node, Ptr<SwarmRoutingBase> protocol, SwarmLifecycleOp op);
 };
 
 }  // namespace ns3

@@ -473,7 +473,7 @@ protected:
     NextHopRoute ResolveNextHop(Ipv4Address next) const;
 
 private:
-    /// Tells by m_life whether a sink it woke has restarted the node (#381).
+    /// Holds a start back until it has taken the whole node down (#384).
     friend class SwarmLifecycleHelper;
     Ptr<Node> NodeOf() const;
     Ptr<Ipv4Route> LoopbackRoute(const Ipv4Header& header, Ptr<NetDevice> oif) const;
@@ -566,6 +566,7 @@ private:
     std::set<uint32_t> m_goingDown;
     bool m_shuttingDown = false;        ///< in DoNodeShutdown
     bool m_tearingDown = false;         ///< in Crash or GoDown, up to the Lifecycle trace
+    bool m_startHeld = false;           ///< the helper is taking the node down
     bool m_startAfterTeardown = false;  ///< Start was called meanwhile
     /// IslHelloSuppression (#4), and the time-0 announcement it schedules.
     bool m_islHelloSuppression = false;

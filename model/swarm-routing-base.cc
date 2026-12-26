@@ -674,12 +674,9 @@ void SwarmRoutingBase::Defer(Ptr<const Packet> p, const Ipv4Header& header,
 // --- node lifecycle ----------------------------------------------------------------
 
 void SwarmRoutingBase::Shutdown() {
-    if (IsDown()) {
-        m_startAfterTeardown = false;  // the last operation asked for wins
-        return;
-    }
-    if (m_shuttingDown) {
-        return;  // called from DoNodeShutdown's own send
+    m_startAfterTeardown = false;  // the last operation asked for wins
+    if (IsDown() || m_shuttingDown) {
+        return;  // the latter: called from DoNodeShutdown's own send
     }
     const uint64_t life = m_life;
     m_shuttingDown = true;
@@ -691,8 +688,8 @@ void SwarmRoutingBase::Shutdown() {
 }
 
 void SwarmRoutingBase::Crash() {
+    m_startAfterTeardown = false;  // the last operation asked for wins
     if (IsDown()) {
-        m_startAfterTeardown = false;  // the last operation asked for wins
         return;
     }
     m_tearingDown = true;
@@ -721,14 +718,15 @@ void SwarmRoutingBase::GoDown(SwarmLifecycleOp op) {
 }
 
 void SwarmRoutingBase::Start() {
-    if (!IsDown()) {
+    if (!IsDown() && !m_startHeld) {
         return;
     }
     // Called from the teardown itself (the drop of a held packet, DoNodeCrash):
     // GoDown starts the node when it is done, or it would tear down the new
-    // life too (#381).
-    m_startAfterTeardown = m_tearingDown;
-    if (m_tearingDown) {
+    // life too (#381). SwarmLifecycleHelper holds it until the interfaces and
+    // radios are down as well (#384).
+    m_startAfterTeardown = m_tearingDown || m_startHeld;
+    if (m_startAfterTeardown) {
         return;
     }
     const uint64_t life = m_life;
