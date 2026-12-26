@@ -11,6 +11,8 @@ first file, in path order, that names the piece in its code. Never edit it by
 hand; `make adopters` regenerates it. A protocol changes its pieces in its own
 repository, so the weekly `adopters` workflow compares the table with the
 protocols and keeps one `[adopters] N change(s)` issue here while they differ.
+The script searches the text and does not compile it, so a missed or an extra
+user is possible: open the linked file before a decision rests on a row.
 The `core/` paths below are swarm-routing/swarm-core's since #231 (the
 primitives' home); this module passes them on to every module that links
 `${libswarm-core}`.
