@@ -3207,11 +3207,19 @@ private:
 /// acknowledgment (NS3-007).
 class LifecycleMidFrameTestCase : public TestCase {
 public:
-    enum class Variant { Crash, Shutdown, Restart, RestartUnicast, RestartUnicastNoAck };
+    enum class Variant {
+        Crash,
+        CrashShutdown,
+        Shutdown,
+        Restart,
+        RestartUnicast,
+        RestartUnicastNoAck
+    };
 
     explicit LifecycleMidFrameTestCase(Variant v)
         : TestCase(std::string("glue: a radio switched off within a frame: ") +
                    (v == Variant::Crash            ? "crash"
+                    : v == Variant::CrashShutdown  ? "crash and shutdown"
                     : v == Variant::Shutdown       ? "shutdown's grace ends"
                     : v == Variant::Restart        ? "crash and start"
                     : v == Variant::RestartUnicast ? "crash and start, unicast"
@@ -3261,6 +3269,11 @@ private:
                     NS_TEST_EXPECT_MSG_EQ(n0->GetObject<Ipv4>()->IsUp(1), false,
                                           "and so is the interface");
                 });
+            }
+            if (m_variant == Variant::CrashShutdown) {
+                // Only a start cancels the crash's switch-off.
+                At(now + MicroSeconds(100),
+                   [&]() { SwarmLifecycleHelper::Apply(n0, SwarmLifecycleOp::Shutdown); });
             }
             if (restart) {
                 At(now + MicroSeconds(100), [&]() {
@@ -4062,6 +4075,7 @@ std::vector<TestCase*> MakeGlueTestCases() {
             new LifecycleHelperTestCase,
             new LifecycleRadioTestCase,
             new LifecycleMidFrameTestCase(LifecycleMidFrameTestCase::Variant::Crash),
+            new LifecycleMidFrameTestCase(LifecycleMidFrameTestCase::Variant::CrashShutdown),
             new LifecycleMidFrameTestCase(LifecycleMidFrameTestCase::Variant::Shutdown),
             new LifecycleMidFrameTestCase(LifecycleMidFrameTestCase::Variant::Restart),
             new LifecycleMidFrameTestCase(LifecycleMidFrameTestCase::Variant::RestartUnicast),

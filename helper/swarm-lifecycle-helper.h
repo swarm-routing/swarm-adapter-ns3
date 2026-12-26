@@ -28,10 +28,12 @@
 // are down from the operation's own instant, and a sending radio receives
 // nothing. A start before the frame ends leaves the radio on.
 //
-// An operation asked by a callback of a teardown (a trace sink of the drops,
-// the link changes or the lifecycle itself) does not split it: a start waits
-// until the node is down whole, then runs at the same simulated time, and
-// brings the node back whole, also when it was asked of the protocol alone.
+// Do not call Apply, or the protocol's Start, Shutdown or Crash, from inside a
+// callback: a trace sink, an error callback, a PHY or MAC listener. Schedule
+// the call instead (Simulator::ScheduleNow): it then runs at the same simulated
+// time, after the operation under way. The helper and SwarmRoutingBase cope
+// with many such calls (a start asked during a teardown waits for its end),
+// which is robustness, not a promise.
 //
 //   SwarmLifecycleHelper life;
 //   life.Schedule(Seconds(20), nodes.Get(3), SwarmLifecycleOp::Crash);

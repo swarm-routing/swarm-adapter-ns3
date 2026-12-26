@@ -38,9 +38,12 @@ Time ShutdownRadioGrace() {
 
 /// What the helper keeps per node, one entry per node id (org rule 7).
 struct NodeLife {
-    /// Moved by every operation: a deferred radio switch-off runs only if no
-    /// operation came after the one that scheduled it.
+    /// Moved by every operation: the switch-off at the end of a shutdown's
+    /// grace runs only if no operation came after that shutdown.
     uint64_t generation = 0;
+    /// Moved by a start, the only one that cancels a switch-off waiting for the
+    /// end of a frame: a shutdown after a crash must not put it off (#384).
+    uint64_t starts = 0;
     bool goingDown = false;  ///< in TakeDown; the operations below were asked meanwhile
     bool crash = false;      ///< a crash
     bool start = false;      ///< a start, and nothing after it
@@ -74,16 +77,16 @@ void SetInterfaces(Ptr<Node> node, bool up, uint64_t generation) {
 
 /// One radio off. A sleeping radio wakes first (ns-3 switches only an awake
 /// radio off); one switching channel goes off when the switch ends, and one
-/// that is sending when its frame ends, unless a later lifecycle operation
-/// came first. Within a frame without acknowledgment (a broadcast) ns-3 up to
-/// 3.49 aborts: NS3-007, swarm-routing/sim-tools#481. The event runs after the
-/// frame exchange's own at that time, which was scheduled first (#384).
-void RadioOff(Ptr<Node> node, Ptr<WifiPhy> phy, uint64_t generation) {
-    if (!IsCurrent(node, generation) || phy->IsStateOff()) {
+/// that is sending when its frame ends, unless a start came first. Within a
+/// frame without acknowledgment (a broadcast) ns-3 up to 3.49 aborts: NS3-007,
+/// swarm-routing/sim-tools#481. The event runs after the frame exchange's own
+/// at that time, which was scheduled first (#384).
+void RadioOff(Ptr<Node> node, Ptr<WifiPhy> phy, uint64_t starts) {
+    if (LifeOf(node).starts != starts || phy->IsStateOff()) {
         return;
     }
     if (phy->IsStateSwitching() || phy->IsStateTx()) {
-        Simulator::Schedule(phy->GetDelayUntilIdle(), &RadioOff, node, phy, generation);
+        Simulator::Schedule(phy->GetDelayUntilIdle(), &RadioOff, node, phy, starts);
         return;
     }
     if (phy->IsStateSleep()) {
@@ -98,7 +101,7 @@ void RadioOff(Ptr<Node> node, Ptr<WifiPhy> phy, uint64_t generation) {
 /// WifiNetDevice keeps its radio. `flush` also empties the MAC's queues
 /// (DCF, the four EDCA ones, an AP's beacon queue): what a crashed node had
 /// queued is lost with it.
-void SetRadios(Ptr<Node> node, bool on, bool flush, uint64_t generation) {
+void SetRadios(Ptr<Node> node, bool on, bool flush) {
     for (uint32_t d = 0; d < node->GetNDevices(); ++d) {
         Ptr<WifiNetDevice> dev = DynamicCast<WifiNetDevice>(node->GetDevice(d));
         if (!dev) {
@@ -108,7 +111,7 @@ void SetRadios(Ptr<Node> node, bool on, bool flush, uint64_t generation) {
             if (on) {
                 phy->ResumeFromOff();  // a no-op unless the radio is off
             } else {
-                RadioOff(node, phy, generation);
+                RadioOff(node, phy, LifeOf(node).starts);
             }
         }
         Ptr<WifiMac> mac = dev->GetMac();
@@ -127,7 +130,7 @@ void SetRadios(Ptr<Node> node, bool on, bool flush, uint64_t generation) {
 /// whose own grace then counts).
 void RadiosOffAfterShutdown(Ptr<Node> node, uint64_t generation) {
     if (IsCurrent(node, generation)) {
-        SetRadios(node, false, false, generation);
+        SetRadios(node, false, false);
     }
 }
 
@@ -170,7 +173,8 @@ void SwarmLifecycleHelper::Apply(Ptr<Node> node, SwarmLifecycleOp op) {
         TakeDown(node, protocol, op);
         return;
     }
-    SetRadios(node, true, false, generation);
+    ++life.starts;
+    SetRadios(node, true, false);
     SetInterfaces(node, true, generation);  // then: the protocol's sockets come back with them
     if (protocol && IsCurrent(node, generation)) {
         protocol->Start();
@@ -196,7 +200,7 @@ void SwarmLifecycleHelper::TakeDown(Ptr<Node> node, Ptr<SwarmRoutingBase> protoc
     if (!protocol || protocol->IsDown()) {
         SetInterfaces(node, false, generation);
         if (life.crash) {
-            SetRadios(node, false, true, generation);
+            SetRadios(node, false, true);
         } else {
             // The leaving control is queued in the MAC: the radio stays on to send it.
             Simulator::Schedule(ShutdownRadioGrace(), &RadiosOffAfterShutdown, node, generation);

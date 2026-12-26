@@ -49,6 +49,12 @@ Before #288 the radio stayed on and kept acknowledging,
 so crash results on Wi-Fi from an earlier release differ: compare crash
 scenarios only within one release.
 
+Do not call `SwarmLifecycleHelper::Apply`, or a protocol's `Start`, `Shutdown`
+or `Crash`, from inside a callback (a trace sink, an error callback, a PHY or
+MAC listener). Schedule the call with `Simulator::ScheduleNow`: it then runs at
+the same simulated time, after the operation under way. The module copes with
+many direct calls (#381, #384), but that is robustness, not a promise.
+
 ## Pieces without two users
 
 Counting rule: a protocol counts as a user when its `core/` or `ns3/` uses

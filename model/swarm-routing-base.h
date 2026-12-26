@@ -128,6 +128,12 @@ public:
     Ptr<DeferredPacketQueue> GetDeferredQueue() const { return m_queue; }
 
     // --- node lifecycle (#43) -------------------------------------------------
+    //
+    // Do not call Shutdown, Crash or Start from inside a callback: a trace sink,
+    // an error callback, a PHY or MAC listener. Schedule the call instead
+    // (Simulator::ScheduleNow): it then runs at the same simulated time, after
+    // the operation under way. The base copes with many direct calls (#381,
+    // #384), which is robustness, not a promise.
 
     /// Graceful shutdown: DoNodeShutdown runs first, while the node is still
     /// up (so the protocol can send its leaving control), then the base
@@ -136,12 +142,13 @@ public:
     /// when already down. Completes in zero simulated time.
     void Shutdown();
     /// Crash: the node is down at once, so DoNodeCrash can send nothing; then
-    /// the same teardown as Shutdown. A no-op when already down.
+    /// the same teardown as Shutdown. On a node already down it only cancels a
+    /// start that waits for the teardown under way, as Shutdown does.
     void Crash();
     /// Brings a down node back: routing is accepted again, the purge timer
     /// restarts, then DoNodeStart re-initialises the protocol. A no-op when up.
-    /// Called while the node is still being taken down (from the error callback
-    /// of a held packet, or DoNodeCrash), it takes effect once that is done.
+    /// Called while the node is still being taken down (from DoNodeCrash, say),
+    /// it takes effect once that is done.
     void Start();
     SwarmNodeState GetNodeState() const { return m_state; }
     bool IsDown() const { return m_state == SwarmNodeState::Down; }
