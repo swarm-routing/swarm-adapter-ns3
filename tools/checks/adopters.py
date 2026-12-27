@@ -20,7 +20,8 @@ header that opens or aliases swarm::core for the files including it is an error
 (a test's, when a test tool has no other user there). So is a namespace shape
 this scan cannot read, in a file that opens or aliases swarm::core (#401): it is
 rejected with its line, never guessed; so is a type or namespace of the file's
-own that may hide the alias or an opened name. Not seen: a member defined
+own that may hide the alias or an opened name, and any typedef that holds one
+unqualified. Not seen: a member defined
 outside the namespace that holds the directive (`void a::f() { … }`), and a
 function, a variable or an included header's name that hides one.
 
@@ -275,7 +276,8 @@ _ODD_HEAD = re.compile(
 )
 
 _DECLARED = re.compile(
-    r"\b(?:(?:class|struct|union|enum(?:\s+(?:class|struct))?)\s+(\w+)\b(?!\s*::)"
+    r"\b(?:(?:class|struct|union|enum(?:\s+(?:class|struct))?)\s+(\w+)\b"
+    r"(?=\s*(?:final\s*)?[{;:,>=])(?!\s*::)"
     r"|namespace\s+(?:[\w:]+::)?(\w+)\s*\{|using\s+(\w+)\s*="
     r"|using\s+(?:typename\s+)?(?:::)?([\w:]+)::(\w+)\s*;)"
 )
@@ -340,6 +342,15 @@ def unreadable(text):
         name = m[1] or m[2] or m[3] or m[5]
         if name in names and not (m[4] and m[4].split("::")[0] in ("swarm", *aliases)):
             found.append((m.start(), f"declares a `{name}` of its own"))
+    for m in re.finditer(r"\btypedef\b", code):  # any unqualified name in it may be the new one
+        end, depth = m.end(), 0
+        while end < len(code) and (depth or code[end] != ";"):
+            depth += (code[end] == "{") - (code[end] == "}")
+            end += 1
+        for name in re.findall(r"(?<![\w:])\w+\b(?!\s*::)", code[m.end() : end]):
+            if name in names:
+                found.append((m.start(), f"has a typedef that may declare a `{name}` of its own"))
+                break
     for at in opens:
         spans, path = reach(code, at)
         found += [
@@ -878,6 +889,25 @@ def self_test():
         ),
         ("a class that hides a name", f"{opened}\nnamespace a {{ class VisitedPath; }}", [2]),
         ("an enum that hides a name", f"{opened}\nnamespace a {{ enum class Hop {{ }}; }}", [2]),
+        ("a typedef that hides a name", f"{opened}\ntypedef own::T VisitedPath;", [2]),
+        (
+            "a typedef of a body, among others",
+            f"{opened}\ntypedef struct {{\nstruct {{ int x; }} y;\n}} T, *VisitedPath;",
+            [2],
+        ),
+        ("a typedef named as the alias", f"{alias}\nvoid f() {{ typedef own::T sc; }}", [2]),
+        (
+            "typedefs of other names",
+            f"{alias}\n{opened}\ntypedef sc::VisitedPath P;\ntypedef int I;\nHop h;",
+            [],
+        ),
+        (
+            "elaborated references",
+            f"{opened}\nenum PowerSource p;\nstruct VisitedPath* q;\nvoid f(const struct Hop& h);",
+            [],
+        ),
+        ("a template parameter", f"{opened}\ntemplate <class Hop> void f(Hop h);", [2]),
+        ("a final class", f"{opened}\nnamespace a {{ struct Hop final {{ }}; }}", [2]),
         ("a class beside an alias", f"{alias}\nclass VisitedPath {{ }};", []),
         (
             "swarm-core's own using declarations",
