@@ -72,14 +72,14 @@ protected:
     void StartDiscovery(Ipv4Address dst) override {
         Observer().onDataDecision(ToNodeAddress(dst), RouteAction::Queue);
         const double now = Clock().now();
-        if (m_lastRequest.size() >= kMaxRoutes) {
-            m_lastRequest.clear();  // bounded (org rule 7)
-        }
-        auto [it, first] = m_lastRequest.try_emplace(dst, now);
-        if (!first && now - it->second < kRequestInterval) {
+        std::erase_if(m_lastRequest,
+                      [now](const auto& e) { return now - e.second >= kRequestInterval; });
+        // Asked just now, or the bounded table (org rule 7) is full of requests
+        // still running: the next held packet asks again.
+        if (m_lastRequest.contains(dst) || m_lastRequest.size() >= kMaxRoutes) {
             return;
         }
-        it->second = now;
+        m_lastRequest[dst] = now;
         const Message m{kRequest, ToNodeAddress(MainAddress()), ToNodeAddress(dst), ++m_seq};
         m_seen.record(m.origin, m.seq);  // our own copy, when it echoes
         Send(m);
