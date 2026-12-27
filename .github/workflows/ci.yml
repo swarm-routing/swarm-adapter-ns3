@@ -88,7 +88,10 @@ jobs:
       coverage-branch-filter: true
       # coverage.py's report of tools/ (the `python-quality` job) into the same analysis.
       sonar-python-coverage: python-coverage
-      determinism: swarm-core-seed --seed={seed}
+      # the seeded draws, and the example protocol end to end (#102)
+      determinism: |
+        swarm-core-seed --seed={seed}
+        swarm-core-toy-protocol --seed={seed}
       # tools/ is the one dual-licensed root: swarm-core's core/ is no longer
       # here but in swarm-routing/swarm-core's release (#231), so no core root
       # and no core dependency to check includes against.

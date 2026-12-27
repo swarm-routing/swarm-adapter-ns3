@@ -10,3 +10,8 @@ build_lib_example(
   SOURCE_FILES swarm-core-queue-bench.cc
   LIBRARIES_TO_LINK ${libswarm-core}
 )
+build_lib_example(
+  NAME swarm-core-toy-protocol
+  SOURCE_FILES swarm-core-toy-protocol.cc
+  LIBRARIES_TO_LINK ${libswarm-core}
+)
