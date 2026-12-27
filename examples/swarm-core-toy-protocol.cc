@@ -129,8 +129,7 @@ protected:
     void OnLinkFailure(Ipv4Address neighbor) override {
         std::erase_if(m_routes, [&](const auto& route) {
             if (route.second == neighbor) {
-                Observer().onRouteChanged(ToNodeAddress(route.first), ToNodeAddress(neighbor),
-                                          false);
+                ReportRoute(route, false);
             }
             return route.second == neighbor;
         });
@@ -167,12 +166,24 @@ private:
         if (IsMyAddress(dst) || (it == m_routes.end() && m_routes.size() >= kMaxRoutes)) {
             return;
         }
-        m_routes[dst] = next;
-        Observer().onRouteChanged(ToNodeAddress(dst), ToNodeAddress(next), true);
+        // A refresh changes nothing; a new next hop is a removal and an addition.
+        if (it == m_routes.end() || it->second != next) {
+            if (it != m_routes.end()) {
+                ReportRoute(*it, false);
+            }
+            ReportRoute(*m_routes.insert_or_assign(dst, next).first, true);
+        }
         ReleaseDeferred(dst);  // the packets the base held for it
     }
 
+    void ReportRoute(const std::pair<const Ipv4Address, Ipv4Address>& route, bool added) {
+        Observer().onRouteChanged(ToNodeAddress(route.first), ToNodeAddress(route.second), added);
+    }
+
     void Forget() {
+        for (const auto& route : m_routes) {
+            ReportRoute(route, false);  // lost with the node, so counted as removed
+        }
         m_routes.clear();
         m_lastRequest.clear();
         m_seen.clear();
