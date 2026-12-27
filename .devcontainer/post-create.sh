@@ -10,7 +10,7 @@
 # reusable-ns3-ci.yml (`modules:` and `dependencies:`), so a protocol's
 # repository can copy this file unchanged. A dependency is cloned beside this
 # checkout, where the Makefile looks for it too; a checkout already there is
-# used as it is.
+# used as it is, at any revision, unless its origin is another repository.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -32,6 +32,17 @@ for dep in $(value dependencies); do  # name=owner/repo@tag[:subdirectory]
   case "$ref" in *:*) sub=${ref#*:} ref=${ref%%:*} ;; esac
   dir=$(cd .. && pwd)/${repo##*/}
   if [ -e "$dir" ]; then
+    # from the file: git refuses a checkout another user owns; no origin, no objection
+    origin=$(git config --file "$dir/.git/config" remote.origin.url 2>/dev/null || true)
+    origin=${origin%/} origin=${origin%.git}
+    case "${origin,,}" in
+      '' | */"${repo,,}" | *:"${repo,,}") ;;
+      *)
+        echo "post-create: $name is $repo, but the checkout at $dir is of $origin;" \
+          "move it, or set its origin to $repo" >&2
+        exit 1
+        ;;
+    esac
     echo ">> $name: using the checkout at $dir as it is (CI builds on $ref)"
   else
     echo ">> $name: cloning $repo $ref into $dir"

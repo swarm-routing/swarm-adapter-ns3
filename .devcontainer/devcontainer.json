@@ -14,6 +14,10 @@
   // ghcr.io/swarm-routing/ns3-dev:latest-debug (ns-3.49, 2026-12-25)
   "image": "ghcr.io/swarm-routing/ns3-dev@sha256:2423cff2a6314e8ef84cd11aa44fee1214b6bd0e014d964110ff076577f1f468",
 
+  // the image is amd64 only; an arm64 host emulates it, and has to pull it once
+  // by hand first (docs/development.md "Troubleshooting")
+  "runArgs": ["--platform=linux/amd64"],
+
   // the image has no other user, and its ns-3 tree is root's
   "remoteUser": "root",
 
