@@ -17,7 +17,12 @@ the ns-3 module's bare or as `ns3::X`. A bare swarm-core name is not counted
 otherwise, because a protocol may have a class of the same name, so a function
 reached only by argument-dependent lookup is missed. Each file is read alone: a
 header that opens or aliases swarm::core for the files including it is an error
-(a test's, when a test tool has no other user there).
+(a test's, when a test tool has no other user there). So is a namespace shape
+this scan cannot read, in a file that opens or aliases swarm::core (#401): it is
+rejected with its line, never guessed; so is a type or namespace of the file's
+own that may hide the alias or an opened name. Not seen: a member defined
+outside the namespace that holds the directive (`void a::f() { … }`), and a
+function, a variable or an included header's name that hides one.
 
 A piece counts in `core/` and `ns3/`, without tests, benchmarks and examples;
 the pieces made for tests (SCOPE_TOOLS) count in tests and benchmarks too. The
@@ -261,6 +266,24 @@ _NOT_CODE = re.compile(
 _ALIAS = re.compile(r"\bnamespace\s+(\w+)\s*=\s*(?:::)?(swarm::core(?:::\w+)*)\s*;")
 _USING_NAMESPACE = re.compile(r"\busing\s+namespace\s+(?:::)?swarm::core((?:::\w+)*)\s*;")
 _NAMESPACE = re.compile(r"\bnamespace(?:\s+([\w:]+))?\s*\Z")
+_ANY_ALIAS = re.compile(r"\bnamespace\s+(\w+)\s*=\s*(?:::)?([^;{}]*?)\s*;")
+_SWARM = re.compile(r"\bnamespace\s+(?:\w+\s*=\s*)?(?:::)?swarm\s*;")
+# a namespace's or a linkage specification's head that `blocks` does not take for one
+_ODD_HEAD = re.compile(
+    r"\busing\s+namespace\b|(\bextern\s*\{|\binline\s+namespace\b"
+    r"|\bnamespace\b(?!(?:\s+[\w:]+)?\s*\{|\s+\w+\s*=))"
+)
+
+_DECLARED = re.compile(
+    r"\b(?:(?:class|struct|union|enum(?:\s+(?:class|struct))?)\s+(\w+)\b(?!\s*::)"
+    r"|namespace\s+(?:[\w:]+::)?(\w+)\s*\{|using\s+(\w+)\s*="
+    r"|using\s+(?:typename\s+)?(?:::)?([\w:]+)::(\w+)\s*;)"
+)
+
+
+def strip(text):
+    """C++ `text` without comments and literals, each line where it was."""
+    return _NOT_CODE.sub(lambda m: " " + "\n" * m[0].count("\n"), text)
 
 
 def blocks(code):
@@ -281,20 +304,59 @@ def blocks(code):
 
 
 def reach(code, at):
-    """([(start, end)], local): where a directive that ends at `at` holds, its block from there
-    and, of a namespace, each later reopening; `local`: it is inside a function or a class."""
+    """([(start, end)], path): where a directive that ends at `at` holds, its block from there
+    and, of a namespace, each later reopening; `path` is that namespace's, () for the file's
+    and None in a function or a class. An unnamed namespace's holds in the one around it."""
     every = blocks(code)
-    inside = [b for b in every if b[0] <= at <= b[1]]
+    inside = [b for b in every if b[0] <= at <= b[1] and not (b[2] and b[2][-1] == "")]
     if not inside:
-        return [(at, len(code))], False
+        return [(at, len(code))], ()
     _, end, path = max(inside)
     again = [b[:2] for b in every if b[0] > end and b[2] == path] if path else []
-    return [(at, end), *sorted(again)], path is None
+    return [(at, end), *sorted(again)], path
+
+
+def unreadable(text):
+    """[(line, why)] of the namespace shapes in C++ `text` that `uses` would read wrongly."""
+    code = strip(text)
+    found = [(m.start(), "opens or aliases `swarm` itself") for m in _SWARM.finditer(code)]
+    aliases = {m[1]: m[2] for m in _ALIAS.finditer(code)}
+    directives = [m.end() for m in _USING_NAMESPACE.finditer(code)]
+    for name in aliases:
+        directives += [m.end() for m in re.finditer(rf"\busing\s+namespace\s+{name}\s*;", code)]
+    opens = [m.end() for m in _ALIAS.finditer(code)] + directives
+    if opens:
+        found += [(m.end(), "has a namespace head") for m in _ODD_HEAD.finditer(code) if m[1]]
+    for m in _ANY_ALIAS.finditer(code):
+        if m[2] in aliases:
+            found.append((m.start(), f"aliases the alias `{m[2]}`"))
+        elif aliases.get(m[1], m[2]) != m[2]:
+            found.append((m.start(), f"gives the alias `{m[1]}` a second meaning"))
+    # a name of its own in the file may hide the alias, or what a directive opens
+    names = set(aliases)
+    if directives:
+        names |= {n.rpartition(":")[2] for p in PIECES for n in p.names.split() if n[:5] == "core:"}
+    for m in _DECLARED.finditer(code):
+        name = m[1] or m[2] or m[3] or m[5]
+        if name in names and not (m[4] and m[4].split("::")[0] in ("swarm", *aliases)):
+            found.append((m.start(), f"declares a `{name}` of its own"))
+    for at in opens:
+        spans, path = reach(code, at)
+        found += [
+            (start, f"nests a namespace in `{'::'.join(path)}` after its directive")
+            for start, _, inner in (blocks(code) if path else [])
+            if inner
+            and len(inner) > len(path)
+            and inner[: len(path)] == path
+            and start > at
+            and not any(a <= start <= b for a, b in spans)
+        ]
+    return sorted({(code.count("\n", 0, at) + 1, why) for at, why in found})
 
 
 def uses(text, names):
     """Whether C++ `text` uses one of `names` (PIECES' notation) in its code."""
-    code = _NOT_CODE.sub(" ", text)
+    code = strip(text)
     at = 0
     while m := _ALIAS.search(code, at):
         at = m.end()
@@ -365,12 +427,21 @@ def opened_headers(protocol, files, cells):
         "which this scan does not follow"
         for p, t in sorted(read.items())
         if p.endswith((".h", ".hpp"))
-        and (code := _NOT_CODE.sub(" ", t))
+        and (code := strip(t))
         and any(
-            not reach(code, m.end())[1]
+            reach(code, m.end())[1] is not None
             for directive in (_ALIAS, _USING_NAMESPACE)
             for m in directive.finditer(code)
         )
+    ]
+
+
+def unread_files(protocol, files):
+    """The namespace shapes this scan cannot read, in the files it reads."""
+    return [
+        f"{protocol}'s {link(p)}:{line} {why}, which this scan does not read"
+        for p, t in sorted({**product(files), **test_files(files)}.items())
+        for line, why in unreadable(t)
     ]
 
 
@@ -558,13 +629,23 @@ def body_for(items, run_url):
         + ".\n\n"
         "## Changes\n\n" + "\n".join(f"- [ ] {i}" for i in items) + "\n\n"
         "## Scope\n\n"
-        "A change that says a header opens or aliases swarm::core, or that a name is in no "
-        "piece or no record, is fixed first, in that protocol or in "
+        "A change that says a header opens or aliases swarm::core, that the scan does not read "
+        "a line, or that a name is in no piece or no record, is fixed first, in that protocol or in "
         "`tools/checks/adopters.py`: `make adopters` writes nothing while one is left. Then run "
         "`make adopters`, check the text below the table still holds (a piece that falls "
         'below two users: `docs/api-policy.md` "Experimental"), and open one PR. This issue is '
         "updated in place by the weekly run and closed once nothing differs.\n\n" + MARK + FOOTER
     )
+
+
+def same_issue(a, b):
+    """Whether two bodies differ in the run link, which changes every week, or a tick at most."""
+
+    def plain(body):
+        body = re.sub(r" \(\[run\]\([^)]*\)\)", "", body.replace("\r", ""))
+        return re.sub(r"^- \[x\]", "- [ ]", body, flags=re.M).strip()
+
+    return plain(a) == plain(b)
 
 
 def sync_issue(api, items, run_url):
@@ -596,9 +677,7 @@ def sync_issue(api, items, run_url):
     new = {"title": f"{PREFIX} {len(items)} change(s)", "body": body_for(items, run_url)}
     if not mine:
         return f"opened #{api('POST', issues, {**new, 'labels': LABELS})['number']}"
-    # the run link changes every week; only the changes decide an update
-    listed = re.findall(r"^- \[[ x]\] (.*)$", (mine[0].get("body") or "").replace("\r", ""), re.M)
-    if listed == items and mine[0]["title"] == new["title"]:
+    if mine[0]["title"] == new["title"] and same_issue(mine[0]["body"], new["body"]):
         return f"unchanged #{mine[0]['number']}"
     api("PATCH", f"{issues}/{mine[0]['number']}", new)
     return f"updated #{mine[0]['number']}"
@@ -616,7 +695,7 @@ def survey(root, sources):
     problems = name_problems(records)
     columns = {p: adoption(files[p], public) for p in PROTOCOLS}
     for p in PROTOCOLS:
-        problems += opened_headers(p, files[p], columns[p])
+        problems += opened_headers(p, files[p], columns[p]) + unread_files(p, files[p])
     return render(columns), problems
 
 
@@ -738,6 +817,12 @@ def self_test():
             path,
             False,
         ),
+        (
+            "using namespace in an unnamed namespace",
+            "namespace a { namespace { using namespace swarm::core; } VisitedPath p; }",
+            path,
+            True,
+        ),
         ("a longer name", "swarm::core::VisitedPathLog p;", path, False),
         ("det:: is another function", "swarm::core::det::pow(2, 3);", ["core:pow"], False),
         ("a det:: function", "swarm::core::det::pow(2, 3);", ["core:det::pow"], True),
@@ -763,6 +848,56 @@ def self_test():
         ("another namespace's", "mine::SwarmRoutingBase* b;", ["SwarmRoutingBase"], False),
     ]:
         check(name, uses(text, names) is expected)
+
+    opened = "using namespace swarm::core;"
+    alias = "namespace sc = swarm::core;"
+    for name, text, lines in [
+        ("a linkage block", f'extern "C++" {{\nnamespace a {{ {opened} }} }}', [1]),
+        ("an attribute", f"{opened}\n/* 2\n3 */ namespace a [[deprecated]] {{ }}", [3]),
+        ("an attribute after a brace", f"{opened}\nvoid f() {{}}namespace a [[x]] {{ }}", [2]),
+        ("an inline namespace", f"namespace a {{\ninline namespace v1 {{ {opened} }} }}", [2]),
+        ("a nested inline one", f"{opened}\nnamespace a::inline v1 {{ }}", [2]),
+        ("a descendant", f"namespace a {{ {opened} }}\nnamespace a::b {{ VisitedPath p; }}", [2]),
+        (
+            "a descendant, through an alias",
+            f"{alias}\nnamespace a {{ using namespace sc; }}\nnamespace a::b {{ }}",
+            [3],
+        ),
+        (
+            "a second meaning",
+            f"namespace a {{ {alias} }}\nnamespace a {{ void f() {{ namespace sc = own; }} }}",
+            [2],
+        ),
+        ("a namespace named as the alias", f"{alias}\nnamespace x {{\nnamespace sc {{ }} }}", [3]),
+        ("a type named as the alias", f"{alias}\nnamespace x {{ struct sc {{ }}; }}", [2]),
+        ("a type alias named as it", f"{alias}\nvoid f() {{ using sc = own::T; }}", [2]),
+        (
+            "a using declaration that hides a name",
+            f"namespace a {{\nusing own::VisitedPath;\nnamespace {{ {opened} }} }}",
+            [2],
+        ),
+        ("a class that hides a name", f"{opened}\nnamespace a {{ class VisitedPath; }}", [2]),
+        ("an enum that hides a name", f"{opened}\nnamespace a {{ enum class Hop {{ }}; }}", [2]),
+        ("a class beside an alias", f"{alias}\nclass VisitedPath {{ }};", []),
+        (
+            "swarm-core's own using declarations",
+            f"{alias}\n{opened}\nusing sc::VisitedPath;\nusing ::swarm::core::Hop;",
+            [],
+        ),
+        ("an alias of an alias", f"{alias}\nnamespace s = sc;", [2]),
+        ("using namespace swarm", "int x;\nusing namespace swarm;", [2]),
+        ("an alias of swarm", "namespace s = ::swarm;", [1]),
+        ("no directive", 'extern "C" { }\ninline namespace v1 { }', []),
+        ("the same alias twice", f"void f() {{ {alias} }}\nvoid g() {{ {alias} }}", []),
+        (
+            "what the scan reads",
+            f"namespace a::b {{ {opened} namespace c {{ }} }}\nnamespace {{ }}\n"
+            "namespace a { namespace b { namespace c { } } }\nnamespace own = ::a::b;\n"
+            "namespace a { }\nusing namespace own;\n// namespace x [[y]] {",
+            [],
+        ),
+    ]:
+        check(f"unread: {name}", [line for line, _ in unreadable(text)] == lines)
 
     record = (
         "core class swarm::core::DedupHistory\n"
@@ -898,6 +1033,14 @@ def self_test():
             tracker = {"number": 7, "title": opened["title"], "body": opened["body"]}
             listing[:] = [other] * 100 + [tracker]  # on the second page
             check("the same change: untouched", "unchanged #7" in go("check", issue=True)[1])
+            os.environ["GITHUB_RUN_ID"] = "12"
+            check("another run's link: untouched", "unchanged #7" in go("check", issue=True)[1])
+            tracker["body"] = opened["body"].replace("- [ ]", "- [x]").replace("\n", "\r\n")
+            check("a ticked box: untouched", "unchanged #7" in go("check", issue=True)[1])
+            tracker["body"] = opened["body"].replace("is fixed first", "comes first")
+            check("old instructions: updated", "updated #7" in go("check", issue=True)[1])
+            check("…to the new ones", "is fixed first" in calls[-1][2]["body"])
+            tracker["body"] = opened["body"]
             write(sources / "HOPNET/core/y.h", "")
             check("another change: updated", "updated #7" in go("check", issue=True)[1])
             tracker["title"] = "renamed"
@@ -927,6 +1070,10 @@ def self_test():
         check("a function's own is no error", go("generate")[0] == 0)
         check("…and counts", cell("`VisitedPath`", "ARA") == ("✓", "core/open.h"))
         write(sources / "ARA/core/open.h", "")
+        write(sources / "ARA/core/odd.cc", "\nusing namespace swarm;\n")
+        code, out = go("generate")
+        check("a shape the scan cannot read", code == 1 and "ARA's core/odd.cc:2 opens" in out)
+        write(sources / "ARA/core/odd.cc", "")
         for p in ("ARA", "HOPNET"):  # ARA's tests name the testbench themselves
             write(sources / p / "core/test/open.h", "using namespace swarm::core::testbench;\n")
         code, out = go("generate")
