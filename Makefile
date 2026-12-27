@@ -56,9 +56,10 @@ dist: ## the release asset in dist/: the swarm-core module tarball, checked
 
 # The record of the public API (docs/api-policy.md "The API record", #83):
 # regenerate it after an API change and commit it. Needs clang++-18
-# (apt-get install clang-18; the script's CLANG_VERSION) and docker.
-api-surface: ## regenerate docs/api-surface.txt from the headers and the TypeIds
-	python3 -I tools/checks/check-api-surface.py generate --ns3-image $(NS3_IMAGE)
+# (apt-get install clang-18; the script's CLANG_VERSION) and docker. The script
+# is the org's one copy (#272); docs/api-experimental.txt is this repository's.
+api-surface: org-tools ## regenerate docs/api-surface.txt from the headers and the TypeIds
+	python3 -I "$(ORG_DIR)/tools/checks/check-api-surface.py" generate --ns3-image $(NS3_IMAGE)
 
 # Which protocol uses which piece (docs/adopters.md, #161), read from the
 # protocols' main branches; the weekly adopters.yml reports when it is stale.

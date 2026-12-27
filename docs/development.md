@@ -68,7 +68,7 @@ docker run --rm -v "$PWD:/src/swarm-core:ro" ghcr.io/swarm-routing/ns3-dev:lates
 | `swarm-core.lock` names the release, verified | `python3 -I ../.github/tools/checks/release_lock.py verify swarm-core.lock` | `core` (core.yml) |
 | the ns-3 suite `swarm-core`, strict warnings as errors | `make test` | `ci / ns-latest debug` |
 | the same on the sanitized image | `make test NS3_IMAGE=ghcr.io/swarm-routing/ns3-dev:latest-sanitized` | `ci / ns-latest sanitized` |
-| the locked swarm-core release's C++ standard matches the image's ns-3 | `python3 -I tools/checks/check-cxx-standard.py --ns3 /opt/ns-3 <unpacked release>/core/CMakeLists.txt` (inside the image: `make shell`) | `cxx-standard` |
+| the locked swarm-core release's C++ standard matches the image's ns-3 | `python3 -I <swarm-routing/.github checkout>/tools/checks/check-cxx-standard.py --ns3 <ns-3 tree> <unpacked release>/core/CMakeLists.txt` (`make org-tools` keeps a checkout in `~/.cache/swarm-routing/dotgithub`) | `cxx-standard` |
 | `docs/adopters.md` matches the protocols' `main` | `python3 -I tools/checks/adopters.py check`; `make adopters` regenerates it | `adopters` (weekly, keeps an issue; not a PR check) |
 | the scripts' own tests | `for t in tools/checks/tests/test_*.py; do python3 -I "$t"; done` | `python-quality` |
 
