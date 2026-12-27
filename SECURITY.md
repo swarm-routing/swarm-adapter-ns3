@@ -57,7 +57,7 @@ goes out. With the
 
 ```bash
 NAME=swarm-adapter-ns3   # v2.0.0 on; v0.1.0 to v1.0.0: NAME=ns3-swarm-core
-sha256sum -c SHA256SUMS --ignore-missing
+grep ' swarm-core-X.Y.Z.tar.gz$' SHA256SUMS | sha256sum -c -
 gh attestation verify swarm-core-X.Y.Z.tar.gz --repo "swarm-routing/$NAME" \
   --signer-workflow swarm-routing/.github/.github/workflows/reusable-release.yml
 gh attestation verify swarm-core-X.Y.Z.tar.gz --repo "swarm-routing/$NAME" \
