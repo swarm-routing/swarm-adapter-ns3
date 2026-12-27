@@ -277,7 +277,7 @@ _ODD_HEAD = re.compile(
 
 _DECLARED = re.compile(
     r"\b(?:(?:class|struct|union|enum(?:\s+(?:class|struct))?)\s+(\w+)\b"
-    r"(?=\s*(?:final\s*)?[{;:,>=])(?!\s*::)"
+    r"(?=\s*(?:<[^;{}()]*>\s*)?(?:final\s*)?[{;:,>=])(?!\s*::)"
     r"|namespace\s+(?:[\w:]+::)?(\w+)\s*\{|using\s+(\w+)\s*="
     r"|using\s+(?:typename\s+)?(?:::)?([\w:]+)::(\w+)\s*;)"
 )
@@ -907,6 +907,13 @@ def self_test():
             [],
         ),
         ("a template parameter", f"{opened}\ntemplate <class Hop> void f(Hop h);", [2]),
+        (
+            "a specialization of a template that hides a name",
+            f"{opened}\nnamespace own {{\ntemplate <> struct Hop<int> {{ }};\n"
+            "template <> struct Hop<A<int>, 1> : B { };\n}",
+            [3, 4],
+        ),
+        ("an elaborated reference to a template", f"{opened}\nstruct Hop<int> h;", []),
         ("a final class", f"{opened}\nnamespace a {{ struct Hop final {{ }}; }}", [2]),
         ("a class beside an alias", f"{alias}\nclass VisitedPath {{ }};", []),
         (
