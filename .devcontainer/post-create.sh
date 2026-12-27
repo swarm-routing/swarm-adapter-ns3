@@ -33,10 +33,10 @@ for dep in $(value dependencies); do  # name=owner/repo@tag[:subdirectory]
   dir=$(cd .. && pwd)/${repo##*/}
   if [ -e "$dir" ]; then
     # no repository or no origin (exit 1): no objection. safe.directory: git else
-    # refuses a checkout another user owns
+    # refuses a checkout another user owns; GIT_DIR would name another repository
     origin=
     if [ -e "$dir/.git" ]; then
-      origin=$(git -c safe.directory='*' -C "$dir" config --get remote.origin.url) || [ $? -eq 1 ] || {
+      origin=$(env -u GIT_DIR -u GIT_WORK_TREE git -c safe.directory='*' -C "$dir" config --get remote.origin.url) || [ $? -eq 1 ] || {
         echo "post-create: git cannot read the checkout at $dir (above); move it or repair it" >&2
         exit 1
       }
@@ -45,8 +45,9 @@ for dep in $(value dependencies); do  # name=owner/repo@tag[:subdirectory]
     case "${origin,,}" in  # any host: an ssh alias or a mirror is the same repository
       '' | */"${repo,,}" | *:"${repo,,}") ;;
       *)
-        echo "post-create: $name is $repo, but the checkout at $dir is of $origin;" \
-          "move it, or set its origin to $repo" >&2
+        # not the URL: it may hold a token, and this goes to a log
+        echo "post-create: $name is $repo, but the origin of the checkout at $dir" \
+          "is another repository; move it, or set its origin to $repo" >&2
         exit 1
         ;;
     esac
