@@ -19,8 +19,10 @@ reached only by argument-dependent lookup is missed. Each file is read alone: a
 header that opens or aliases swarm::core for the files including it is an error
 (a test's, when a test tool has no other user there). So is a namespace shape
 this scan cannot read, in a file that opens or aliases swarm::core (#401): it is
-rejected with its line, never guessed. Not seen: a member defined outside the
-namespace that holds the directive (`void a::f() { … }`).
+rejected with its line, never guessed; so is a type or namespace of the file's
+own that may hide the alias or an opened name. Not seen: a member defined
+outside the namespace that holds the directive (`void a::f() { … }`), and a
+function, a variable or an included header's name that hides one.
 
 A piece counts in `core/` and `ns3/`, without tests, benchmarks and examples;
 the pieces made for tests (SCOPE_TOOLS) count in tests and benchmarks too. The
@@ -272,6 +274,12 @@ _ODD_HEAD = re.compile(
     r"|\bnamespace\b(?!(?:\s+[\w:]+)?\s*\{|\s+\w+\s*=))"
 )
 
+_DECLARED = re.compile(
+    r"\b(?:(?:class|struct|union|enum(?:\s+(?:class|struct))?)\s+(\w+)\b(?!\s*::)"
+    r"|namespace\s+(?:[\w:]+::)?(\w+)\s*\{|using\s+(\w+)\s*="
+    r"|using\s+(?:typename\s+)?(?:::)?([\w:]+)::(\w+)\s*;)"
+)
+
 
 def strip(text):
     """C++ `text` without comments and literals, each line where it was."""
@@ -313,9 +321,10 @@ def unreadable(text):
     code = strip(text)
     found = [(m.start(), "opens or aliases `swarm` itself") for m in _SWARM.finditer(code)]
     aliases = {m[1]: m[2] for m in _ALIAS.finditer(code)}
-    opens = [m.end() for rx in (_ALIAS, _USING_NAMESPACE) for m in rx.finditer(code)]
+    directives = [m.end() for m in _USING_NAMESPACE.finditer(code)]
     for name in aliases:
-        opens += [m.end() for m in re.finditer(rf"\busing\s+namespace\s+{name}\s*;", code)]
+        directives += [m.end() for m in re.finditer(rf"\busing\s+namespace\s+{name}\s*;", code)]
+    opens = [m.end() for m in _ALIAS.finditer(code)] + directives
     if opens:
         found += [(m.end(), "has a namespace head") for m in _ODD_HEAD.finditer(code) if m[1]]
     for m in _ANY_ALIAS.finditer(code):
@@ -323,6 +332,14 @@ def unreadable(text):
             found.append((m.start(), f"aliases the alias `{m[2]}`"))
         elif aliases.get(m[1], m[2]) != m[2]:
             found.append((m.start(), f"gives the alias `{m[1]}` a second meaning"))
+    # a name of its own in the file may hide the alias, or what a directive opens
+    names = set(aliases)
+    if directives:
+        names |= {n.rpartition(":")[2] for p in PIECES for n in p.names.split() if n[:5] == "core:"}
+    for m in _DECLARED.finditer(code):
+        name = m[1] or m[2] or m[3] or m[5]
+        if name in names and not (m[4] and m[4].split("::")[0] in ("swarm", *aliases)):
+            found.append((m.start(), f"declares a `{name}` of its own"))
     for at in opens:
         spans, path = reach(code, at)
         found += [
@@ -850,6 +867,22 @@ def self_test():
             "a second meaning",
             f"namespace a {{ {alias} }}\nnamespace a {{ void f() {{ namespace sc = own; }} }}",
             [2],
+        ),
+        ("a namespace named as the alias", f"{alias}\nnamespace x {{\nnamespace sc {{ }} }}", [3]),
+        ("a type named as the alias", f"{alias}\nnamespace x {{ struct sc {{ }}; }}", [2]),
+        ("a type alias named as it", f"{alias}\nvoid f() {{ using sc = own::T; }}", [2]),
+        (
+            "a using declaration that hides a name",
+            f"namespace a {{\nusing own::VisitedPath;\nnamespace {{ {opened} }} }}",
+            [2],
+        ),
+        ("a class that hides a name", f"{opened}\nnamespace a {{ class VisitedPath; }}", [2]),
+        ("an enum that hides a name", f"{opened}\nnamespace a {{ enum class Hop {{ }}; }}", [2]),
+        ("a class beside an alias", f"{alias}\nclass VisitedPath {{ }};", []),
+        (
+            "swarm-core's own using declarations",
+            f"{alias}\n{opened}\nusing sc::VisitedPath;\nusing ::swarm::core::Hop;",
+            [],
         ),
         ("an alias of an alias", f"{alias}\nnamespace s = sc;", [2]),
         ("using namespace swarm", "int x;\nusing namespace swarm;", [2]),
