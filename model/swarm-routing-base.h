@@ -159,6 +159,12 @@ public:
     using LifecycleTracedCallback = void (*)(SwarmNodeState state, SwarmLifecycleOp op);
 
     // --- the router observer ---------------------------------------------------
+    //
+    // A sink on ControlTx, ControlRx, RouteChanged, DataDecision or StateSize
+    // must not call this node's routing protocol (RouteInput, RouteOutput or
+    // its own methods), not even to read, nor send a packet from this node:
+    // the core may be in the middle of a change, and a read may age or expire
+    // its tables. Do that from an event, Simulator::ScheduleNow.
 
     /// ControlTx: a control message of `kind` (the protocol's wire type byte)
     /// left this node, `bytes` long.
@@ -440,6 +446,8 @@ protected:
 
     /// The router observer the adapter hands its core (as an
     /// IRouterObserver*), and calls itself for what only the adapter sees.
+    /// What it reports to must not call the protocol back (see the trace
+    /// sources' callback types above).
     swarm::core::IRouterObserver& Observer() { return m_observer; }
 
     // --- the core's ports ------------------------------------------------------
