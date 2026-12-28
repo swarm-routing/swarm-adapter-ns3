@@ -12,20 +12,21 @@
 # checkout, where the Makefile looks for it too; a checkout already there is
 # used as it is, at any revision, unless its origin is another repository.
 set -euo pipefail
+unset GIT_DIR GIT_WORK_TREE  # set by a git hook, they would redirect every git call below
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 workflow=$(grep -l 'uses: .*/reusable-ns3-ci\.yml@' .github/workflows/*.yml | head -n 1)
 [ -n "$workflow" ] || { echo "post-create: no workflow calls reusable-ns3-ci.yml" >&2; exit 1; }
 
-# the value of a `key:` in the workflow: one line, or the lines of a `|` block
+# the value of a `key:` in the workflow: one line, or the lines of a `|`, `|-` or `|+` block
 value() {
   awk -v key="$1:" '
     block && NF { match($0, /^ */); if (RLENGTH <= indent) exit; print $1; next }
-    $1 == key && $2 == "|" { match($0, /^ */); indent = RLENGTH; block = 1; next }
+    $1 == key && $2 ~ /^[|][-+]?$/ { match($0, /^ */); indent = RLENGTH; block = 1; next }
     $1 == key { for (i = 2; i <= NF && $i !~ /^#/; i++) print $i; exit }' "$workflow"
 }
 
-dirs=() own=() suites=()
+dirs=() own=() suites=() notes=()
 for dep in $(value dependencies); do  # name=owner/repo@tag[:subdirectory]
   name=${dep%%=*} spec=${dep#*=}
   repo=${spec%%@*} ref=${spec#*@} sub=.
@@ -33,10 +34,10 @@ for dep in $(value dependencies); do  # name=owner/repo@tag[:subdirectory]
   dir=$(cd .. && pwd)/${repo##*/}
   if [ -e "$dir" ]; then
     # no repository or no origin (exit 1): no objection. safe.directory: git else
-    # refuses a checkout another user owns; GIT_DIR would name another repository
+    # refuses a checkout another user owns
     origin=
     if [ -e "$dir/.git" ]; then
-      origin=$(env -u GIT_DIR -u GIT_WORK_TREE git -c safe.directory='*' -C "$dir" config --get remote.origin.url) || [ $? -eq 1 ] || {
+      origin=$(git -c safe.directory='*' -C "$dir" config --get remote.origin.url) || [ $? -eq 1 ] || {
         echo "post-create: git cannot read the checkout at $dir (above); move it or repair it" >&2
         exit 1
       }
@@ -52,6 +53,11 @@ for dep in $(value dependencies); do  # name=owner/repo@tag[:subdirectory]
         ;;
     esac
     echo ">> $name: using the checkout at $dir as it is (CI builds on $ref)"
+    # as the Makefile: say so when the build is not the one CI makes
+    if ! { [ -e "$dir/.git" ] &&
+      git -c safe.directory='*' -C "$dir" tag --points-at HEAD | grep -qxF -- "$ref"; }; then
+      notes+=("post-create: $dir is not at $ref ($workflow's tag): built on it as it is")
+    fi
   else
     echo ">> $name: cloning $repo $ref into $dir"
     git -c advice.detachedHead=false clone -q --depth 1 --branch "$ref" "https://github.com/$repo" "$dir"
@@ -78,3 +84,5 @@ cat <<EOF
      ./ns3 build && ./test.py -n -s ${own[0]}     # after an edit
      ./ns3 show targets                           # the programs ./ns3 run takes
 EOF
+# last, so the build's output does not bury it
+[ ${#notes[@]} -eq 0 ] || printf '%s\n' "" "${notes[@]}" >&2
