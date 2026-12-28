@@ -159,23 +159,28 @@ public:
     using LifecycleTracedCallback = void (*)(SwarmNodeState state, SwarmLifecycleOp op);
 
     // --- the router observer ---------------------------------------------------
-    //
-    // A sink on ControlTx, ControlRx, RouteChanged, DataDecision or StateSize
-    // must not call this node's routing protocol (RouteInput, RouteOutput or
-    // its own methods), not even to read, nor send a packet from this node:
-    // the core may be in the middle of a change, and a read may age or expire
-    // its tables. Do that from an event, Simulator::ScheduleNow.
 
     /// ControlTx: a control message of `kind` (the protocol's wire type byte)
     /// left this node, `bytes` long.
+    ///
+    /// A sink on ControlTx, ControlRx, RouteChanged, DataDecision or StateSize
+    /// must not call this node's routing protocol (RouteInput, RouteOutput or
+    /// its own methods), not even to read, nor send a packet from this node:
+    /// the core may be in the middle of a change, and a read may age or expire
+    /// its tables. Do that from an event, Simulator::ScheduleNow. Shutdown,
+    /// Crash and Start are the exception: see the node lifecycle above.
     using ControlTxTracedCallback = void (*)(uint8_t kind, bool broadcast, uint32_t bytes);
     /// ControlRx: this node processed a received control message of `kind`.
+    /// What a sink must not do: see ControlTxTracedCallback.
     using ControlRxTracedCallback = void (*)(uint8_t kind, uint32_t bytes);
     /// RouteChanged: a route to `dest` through `nextHop` was added or removed.
+    /// What a sink must not do: see ControlTxTracedCallback.
     using RouteChangedTracedCallback = void (*)(Ipv4Address dest, Ipv4Address nextHop, bool added);
     /// DataDecision: what the core decided for a data packet to `dest`.
+    /// What a sink must not do: see ControlTxTracedCallback.
     using DataDecisionTracedCallback = void (*)(Ipv4Address dest, swarm::core::RouteAction action);
     /// StateSize: the protocol's routing-state footprint.
+    /// What a sink must not do: see ControlTxTracedCallback.
     using StateSizeTracedCallback = void (*)(uint32_t entries, uint32_t bytes);
 
     /// This node's observer counters, time averages taken up to now. The
@@ -297,9 +302,12 @@ protected:
     /// common part (timers, deferred queue, refusing routing) around them.
     /// DoNodeShutdown: the node is still up; send the protocol's leaving
     /// control here if it has one, then clear the protocol's state.
+    /// DoNodeShutdown and DoNodeCrash may run inside a call of the protocol's
+    /// own core, when a trace sink takes the node down: do not destroy the core
+    /// there. Reset it, or keep it until an event at the same time.
     virtual void DoNodeShutdown() {}
     /// DoNodeCrash: the node is already down (nothing it sends leaves); clear
-    /// the protocol's state.
+    /// the protocol's state, as DoNodeShutdown says.
     virtual void DoNodeCrash() {}
     /// DoNodeStart: the node is up again; re-initialise and restart periodic
     /// timers, with fresh jitter drawn from Rng() (org rule 5).
@@ -446,8 +454,8 @@ protected:
 
     /// The router observer the adapter hands its core (as an
     /// IRouterObserver*), and calls itself for what only the adapter sees.
-    /// What it reports to must not call the protocol back (see the trace
-    /// sources' callback types above).
+    /// What it reports to must not call the protocol back: see
+    /// ControlTxTracedCallback.
     swarm::core::IRouterObserver& Observer() { return m_observer; }
 
     // --- the core's ports ------------------------------------------------------

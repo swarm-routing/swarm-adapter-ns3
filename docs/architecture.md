@@ -90,7 +90,8 @@ Three observation paths, kept apart:
   protocol (`RouteInput`, `RouteOutput` or its own methods), not even to read,
   nor send a packet from that node: the core may be in the middle of a change,
   and a read may age or expire its tables. Use `Simulator::ScheduleNow` for
-  that.
+  that. `Shutdown`, `Crash` and `Start` are the exception: they may be called
+  directly.
 - `Lifecycle` is emitted by the base itself during shutdown, crash and start,
   not through `IRouterObserver`.
 - `SwarmRoutingHelper::CollectStats` does not read trace sources: it calls
