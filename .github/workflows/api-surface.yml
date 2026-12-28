@@ -6,10 +6,9 @@ name: API surface
 # its guard (swarm-routing/.github tools/checks/check-api-surface.py, the one
 # copy swarm-core runs too, #272; docs/api-policy.md "The API record"): the
 # record must match the sources, and a PR that removes or changes a listed
-# item must be marked breaking (`!` in its title or a `BREAKING CHANGE:`
-# footer). Strict from the v1.0.0 freeze (#83): a finding
-# fails the job, and `api-surface` is a required check ([settings]
-# required_checks in .github/org-sync.toml).
+# item must be marked breaking (`!` in its title). Strict from the v1.0.0
+# freeze (#83): a finding fails the job, and `api-surface` is a required check
+# ([settings] required_checks in .github/org-sync.toml).
 # The check name is `api-surface`; no `paths:` filter, so it can become a
 # required check without an edit.
 on:
