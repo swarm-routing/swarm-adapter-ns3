@@ -45,7 +45,7 @@ jobs:
         timeout-minutes: 2  # its download and start take seconds (swarm-routing/.github#164)
         with:
           egress-policy: audit
-      - uses: swarm-routing/.github/.github/actions/changes@911964c1f851489a552a3597bd3d4159a09c7092 # main@2026-12-29
+      - uses: swarm-routing/.github/.github/actions/changes@b069d8ab86de085ac8262e2be7d72435e348d75b # main@2026-12-29
         id: changes
         timeout-minutes: 2
         with:
@@ -55,7 +55,7 @@ jobs:
     # ruff (org ruff.toml) + the tools/ scripts' self-tests under coverage,
     # report-only; keeps the `python-coverage` artifact the `ci` scan imports,
     # so SonarQube Cloud measures the tools/checks/ scripts by their self-tests (swarm-routing/.github#425).
-    uses: swarm-routing/.github/.github/workflows/reusable-python-ci.yml@911964c1f851489a552a3597bd3d4159a09c7092 # main@2026-12-29
+    uses: swarm-routing/.github/.github/workflows/reusable-python-ci.yml@b069d8ab86de085ac8262e2be7d72435e348d75b # main@2026-12-29
     with:
       paths: tools
       tests: tools/checks/tests/test_*.py
@@ -66,7 +66,7 @@ jobs:
     # there must not stop the ns-3 build (the scan then warns: C++ coverage only).
     needs: python-quality
     if: ${{ !cancelled() }}
-    uses: swarm-routing/.github/.github/workflows/reusable-ns3-ci.yml@911964c1f851489a552a3597bd3d4159a09c7092 # main@2026-12-29
+    uses: swarm-routing/.github/.github/workflows/reusable-ns3-ci.yml@b069d8ab86de085ac8262e2be7d72435e348d75b # main@2026-12-29
     with:
       modules: swarm-core=.
       ns3-versions: ${{ inputs.ns3-versions || '["latest"]' }}
@@ -133,7 +133,7 @@ jobs:
             "https://github.com/$(v REPO)/releases/download/$(v TAG)/$(v ASSET)"
           echo "$(v SHA256)  $RUNNER_TEMP/$(v ASSET)" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$(v ASSET)" -C swarm-core-release --strip-components=1
-      - uses: swarm-routing/.github/.github/actions/cxx-standard@911964c1f851489a552a3597bd3d4159a09c7092 # main@2026-12-29
+      - uses: swarm-routing/.github/.github/actions/cxx-standard@b069d8ab86de085ac8262e2be7d72435e348d75b # main@2026-12-29
         if: needs.changes.outputs.docs-only != 'true'
         timeout-minutes: 2
         with:
@@ -201,4 +201,4 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: swarm-routing/.github/.github/workflows/reusable-codecov.yml@911964c1f851489a552a3597bd3d4159a09c7092 # main@2026-12-29
+    uses: swarm-routing/.github/.github/workflows/reusable-codecov.yml@b069d8ab86de085ac8262e2be7d72435e348d75b # main@2026-12-29
